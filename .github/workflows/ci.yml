@@ -28,3 +28,25 @@ jobs:
             target/release/kustcast.exe
             target/release/kustcast-cli.exe
             LICENSE
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: kustcast-windows-x64
+          path: kustcast
+      - name: Package and publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -eu
+          mkdir out
+          find kustcast \( -name '*.exe' -o -name LICENSE \) -exec cp {} out/ \;
+          (cd out && zip -9 "../kustcast-$TAG-windows-x64.zip" *)
+          sha256sum "kustcast-$TAG-windows-x64.zip" > SHA256SUMS.txt
+          gh release create "$TAG" "kustcast-$TAG-windows-x64.zip" SHA256SUMS.txt --repo "$GITHUB_REPOSITORY" --title "Kustcast $TAG" --generate-notes
