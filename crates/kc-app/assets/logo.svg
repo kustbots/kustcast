@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke-linejoin="round" stroke-linecap="round">
+  <!-- #F4B32C and currentColor are swapped for the theme's colours when drawn. -->
+  <mask id="gap" maskUnits="userSpaceOnUse" x="0" y="0" width="24" height="24">
+    <path d="M0 0h24v24H0z" fill="#fff"/>
+    <path d="M9.2 8.6v11.6l2.64-2.48 1.87 4.4 2-.87-1.87-4.27 3.7-.2Z" fill="#000" stroke="#000" stroke-width="4"/>
+  </mask>
+  <g mask="url(#gap)" stroke="#F4B32C">
+    <circle cx="9.2" cy="8.6" r="4" stroke-width="2"/>
+    <circle cx="9.2" cy="8.6" r="7.4" stroke-width="1.5" stroke-opacity=".5"/>
+  </g>
+  <path d="M9.2 8.6v11.6l2.64-2.48 1.87 4.4 2-.87-1.87-4.27 3.7-.2Z" fill="currentColor" stroke="currentColor" stroke-width="1.1"/>
+</svg>

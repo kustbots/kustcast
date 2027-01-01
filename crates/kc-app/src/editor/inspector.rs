@@ -347,7 +347,7 @@ fn cursor(a: &mut App, ui: &mut Ui) {
             p.rect_filled(r, 6, ink);
             let wob = if resp.hovered() { ui_repaint(resp); vec2((tm * 3.0).sin() * 7.0, (tm * 4.1).cos() * 4.0) } else { Vec2::ZERO };
             let off = match v { CursorTheme::Dot | CursorTheme::Ring | CursorTheme::Hidden => vec2(0.0, 0.0), _ => vec2(-6.0, -10.0) };
-            minis::cursor(p, r.center() + off + wob, 21.0, *v, c.effect_color);
+            minis::cursor(p, r.center() + off + wob, 21.0, *v);
         }).clicked() { c.theme = *v; k = Some(""); }
     }); }
     ui.spacing_mut().item_spacing = vec2(8.0, 4.0);
@@ -368,7 +368,7 @@ fn cursor(a: &mut App, ui: &mut Ui) {
             let q = r.center() - vec2(1.0, 3.0);
             minis::effect(p, q, 15.0, &CursorStyle { effect: *v, ..c.clone() }, ph, !t_.dark);
             let dip = if live && ph < 0.25 { 1.0 - 0.18 * c.click_bounce * (ph / 0.25 * std::f32::consts::PI).sin() } else { 1.0 };
-            minis::cursor(p, q, 15.0 * dip, if c.theme == CursorTheme::Hidden { CursorTheme::MacDark } else { c.theme }, c.effect_color);
+            minis::cursor(p, q, 15.0 * dip, if c.theme == CursorTheme::Hidden { CursorTheme::MacDark } else { c.theme });
         }).clicked() { c.effect = *v; k = Some(""); }
     }); }
     ui.spacing_mut().item_spacing = vec2(8.0, 4.0);

@@ -16,3 +16,7 @@ Rules
 - The OS cursor is never baked into the video. It is drawn from telemetry.
 - Plain typing is never logged, only that typing happened. Shortcuts are logged.
 - Nothing is uploaded. The only network use is the optional one-time speech model and ffmpeg download.
+
+Artwork
+- Every icon, pointer and the logo is an SVG in `crates/kc-app/assets/`, drawn for this project. `icons.rs` draws them at exact pixel size; `build.rs` makes the program's `.ico` from `app-icon.svg` and `app-icon-small.svg`.
+- Icons use a 24 x 24 grid, a 1.6 round line in `currentColor`, and an optional second tone at 20% opacity. No emoji anywhere; a test checks.

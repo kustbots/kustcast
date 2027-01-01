@@ -33,7 +33,7 @@ fn main() {
     let _one = match platform::single_instance() { Ok(h) => h, Err(_) => return };
     let open = args.iter().find(|a| !a.starts_with("--")).map(std::path::PathBuf::from);
     let settings = settings::Settings::load();
-    let (rgba, n) = platform::icon_rgba(64);
+    let (rgba, n) = platform::icon_rgba(256);
     // Only the modern interfaces: merely looking for OpenGL can hang some drivers before a window appears.
     let mut gpu = eframe::egui_wgpu::WgpuConfiguration::default();
     if let eframe::egui_wgpu::WgpuSetup::CreateNew(n) = &mut gpu.wgpu_setup {

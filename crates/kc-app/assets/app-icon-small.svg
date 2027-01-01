@@ -1,0 +1,19 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="none">
+  <defs>
+    <linearGradient id="tile" x1="0" y1="0" x2="0" y2="1"><stop stop-color="#343842"/><stop offset=".55" stop-color="#1D1F25"/><stop offset="1" stop-color="#111216"/></linearGradient>
+    <linearGradient id="edge" x1="0" y1="0" x2="0" y2="1"><stop stop-color="#fff" stop-opacity=".34"/><stop offset=".45" stop-color="#fff" stop-opacity=".07"/><stop offset="1" stop-color="#fff" stop-opacity=".04"/></linearGradient>
+    <radialGradient id="glow" gradientUnits="userSpaceOnUse" cx="98" cy="84" r="128"><stop stop-color="#FFC04A" stop-opacity=".5"/><stop offset=".5" stop-color="#F4B32C" stop-opacity=".16"/><stop offset="1" stop-color="#F4B32C" stop-opacity="0"/></radialGradient>
+    <linearGradient id="arrow" x1="0" y1="0" x2="0" y2="1"><stop stop-color="#fff"/><stop offset="1" stop-color="#DDE1E8"/></linearGradient>
+    <filter id="soft" x="-40%" y="-40%" width="180%" height="180%"><feGaussianBlur stdDeviation="7"/></filter>
+    <clipPath id="clip"><rect x="10" y="10" width="236" height="236" rx="58"/></clipPath>
+  </defs>
+  <rect x="10" y="10" width="236" height="236" rx="58" fill="url(#tile)"/>
+  <g clip-path="url(#clip)">
+    <rect x="10" y="10" width="236" height="236" fill="url(#glow)"/>
+    <circle cx="98" cy="84" r="50" stroke="#F4B32C" stroke-width="22" stroke-opacity="1"/>
+    <path d="M98 84L98 204.06L125.255 178.53L144.575 224.07L165.275 215.1L145.955 170.94L184.25 168.87Z" transform="translate(4 10)" fill="#000" fill-opacity=".55" filter="url(#soft)"/>
+  </g>
+  <path d="M98 84L98 204.06L125.255 178.53L144.575 224.07L165.275 215.1L145.955 170.94L184.25 168.87Z" fill="#15161A" stroke="#15161A" stroke-width="30" stroke-linejoin="round"/>
+  <path d="M98 84L98 204.06L125.255 178.53L144.575 224.07L165.275 215.1L145.955 170.94L184.25 168.87Z" fill="url(#arrow)" stroke="url(#arrow)" stroke-width="14" stroke-linejoin="round"/>
+  <rect x="12" y="12" width="232" height="232" rx="56" stroke="url(#edge)" stroke-width="4"/>
+</svg>

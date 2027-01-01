@@ -50,10 +50,19 @@ impl Library {
 /// At launch: look for recordings that were cut off by a crash or power loss.
 pub fn find_interrupted(jobs: &Jobs, root: &Path) {
     let root = root.to_owned();
-    jobs.run("recovery", move |_| {
-        let dirs = std::fs::read_dir(&root).into_iter().flatten().flatten().map(|e| e.path()).filter(|d| d.extension().is_some_and(|x| x == "kustcast") && d.is_dir() && !d.join("project.json").exists());
-        dirs.filter_map(|dir| match kc_capture::recover(&dir) { Ok(Some(f)) => Some(Broken { dir, found: Some(f) }), Ok(None) => None, Err(e) => { log::info!("not recovered: {}: {e:#}", dir.display()); None } }).collect::<Vec<_>>()
-    }, |a, b| a.library.broken = b);
+    jobs.run("recovery", move |j| {
+        let mut dirs: Vec<PathBuf> = std::fs::read_dir(&root).into_iter().flatten().flatten().map(|e| e.path()).filter(|d| d.extension().is_some_and(|x| x == "kustcast") && d.is_dir() && !d.join("project.json").exists()).collect();
+        // Right after a crash the files can stay locked for a moment (by Windows, or a virus scanner), so try again before giving up.
+        for wait in [0, 1, 2, 4, 8] {
+            std::thread::sleep(std::time::Duration::from_secs(wait));
+            dirs.retain(|dir| match kc_capture::recover(dir) {
+                Ok(Some(f)) => { let b = Broken { dir: dir.clone(), found: Some(f) }; j.post(move |a| a.library.broken.push(b)); false }
+                Ok(None) => false,
+                Err(e) => { log::info!("not recovered yet: {}: {e:#}", dir.display()); true }
+            });
+            if dirs.is_empty() { break; }
+        }
+    }, |_, _| {});
 }
 fn recover(a: &mut App, b: Broken) {
     let Some((r, ev)) = b.found else { return };

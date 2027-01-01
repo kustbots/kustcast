@@ -1,3 +1,5 @@
+<img src="docs/icon.svg" width="96" alt="">
+
 # Kustcast
 
 A free, open-source screen recorder for Windows that makes product demos and tutorials look edited. It zooms in as you click, smooths your cursor, and exports a finished video. Everything runs on your PC: no account, no watermark, no uploads. Written in Rust.

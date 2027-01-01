@@ -1,6 +1,6 @@
 //! Small painted previews for pickers: backgrounds, looks, cursors, click effects, trails.
 use crate::{looks::Look, theme::t, widgets::{checker, to32}};
-use eframe::egui::{epaint::{Mesh, Vertex}, pos2, vec2, Color32, CornerRadius, Painter, Pos2, Shape, Stroke, StrokeKind, Vec2};
+use eframe::egui::{epaint::{Mesh, Vertex}, pos2, vec2, Color32, CornerRadius, Painter, Pos2, Shape, Stroke, StrokeKind};
 use kc_core::*;
 
 const WHITE_UV: Pos2 = Pos2::ZERO;
@@ -93,32 +93,22 @@ pub fn look(p: &Painter, r: Rect_, l: &Look, time: f32) {
     for i in 0..3 { let y = body.min.y + 9.0 + i as f32 * 8.0; if y + 3.0 < body.max.y - 4.0 { p.rect_filled(Rect_::from_min_size(pos2(body.min.x + body.width() * 0.33, y), vec2(body.width() * [0.5, 0.36, 0.44][i], 3.0)), 1, ink); } }
     let c = pos2(body.min.x + body.width() * 0.62, body.min.y + body.height() * 0.62);
     effect(p, c, 11.0 * l.cursor.effect_size, &l.cursor, if time > 0.0 { (time * 0.8).fract() * 1.5 } else { 0.42 }, true);
-    cursor(p, c, 11.0 * (l.cursor.size / 1.6).clamp(0.7, 1.4), l.cursor.theme, l.cursor.effect_color);
+    cursor(p, c, 11.0 * (l.cursor.size / 1.6).clamp(0.7, 1.4), l.cursor.theme);
     if l.frame.border > 0.0 { p.rect_stroke(inner, rad, Stroke::new(1.0, to32(l.frame.border_color)), StrokeKind::Inside); }
 }
 
-const ARROW: [(f32, f32); 7] = [(0.0, 0.0), (0.0, 0.86), (0.2, 0.68), (0.34, 1.0), (0.48, 0.94), (0.34, 0.63), (0.61, 0.62)];
-fn arrow(p: &Painter, o: Pos2, h: f32, fill: Color32, line: Color32, w: f32) {
-    let v: Vec<Pos2> = ARROW.iter().map(|a| o + vec2(a.0, a.1) * h).collect();
-    // Concave outline: fill as head plus tail.
-    p.add(Shape::closed_line(v.clone(), Stroke::new(w * 2.0, line)));
-    p.add(Shape::convex_polygon(vec![v[0], v[1], v[2], v[5], v[6]], fill, Stroke::NONE));
-    p.add(Shape::convex_polygon(vec![v[2], v[3], v[4], v[5]], fill, Stroke::NONE));
-}
 /// Cursor art with its hot spot at `o`; `h` is the arrow height.
-pub fn cursor(p: &Painter, o: Pos2, h: f32, theme: CursorTheme, accent: Color) {
-    let (k, w) = (Color32::from_rgb(18, 19, 22), Color32::WHITE);
-    match theme {
-        CursorTheme::MacDark => arrow(p, o, h, k, w, 1.0),
-        CursorTheme::MacLight => arrow(p, o, h, w, k, 0.8),
-        CursorTheme::Windows => { let v: Vec<Pos2> = [(0.0, 0.0), (0.0, 0.92), (0.25, 0.7), (0.68, 0.66)].iter().map(|a| o + vec2(a.0, a.1) * h).collect(); p.add(Shape::closed_line(v.clone(), Stroke::new(1.8, k))); p.add(Shape::convex_polygon(v, w, Stroke::NONE)); }
-        CursorTheme::Dot => { p.circle(o, h * 0.34, w, Stroke::new(1.2, Color32::from_black_alpha(90))); }
-        CursorTheme::Ring => { p.circle_stroke(o, h * 0.42, Stroke::new(h * 0.13 + 1.2, Color32::from_black_alpha(70))); p.circle_stroke(o, h * 0.42, Stroke::new(h * 0.13, w)); }
-        CursorTheme::Neon => { let c = to32([accent[0], accent[1], accent[2], 1.0]); let c = if accent[0] > 0.95 && accent[1] > 0.95 { Color32::from_rgb(110, 235, 220) } else { c }; for i in (1..4).rev() { p.add(Shape::closed_line(ARROW.iter().map(|a| o + vec2(a.0, a.1) * h).collect(), Stroke::new(1.5 + i as f32 * 2.0, c.gamma_multiply(0.16)))); } arrow(p, o, h, k, c, 0.9); }
-        CursorTheme::Hand => { let s = h * 1.15; let r = Rect_::from_min_size(o - vec2(s * 0.41, s * 0.15), Vec2::splat(s)); for d in [vec2(-1.0, 0.0), vec2(1.0, 0.0), vec2(0.0, -1.0), vec2(0.0, 1.0)] { crate::icons::paint(p, r.translate(d), crate::icons::Icon::Hand, w); } crate::icons::paint(p, r, crate::icons::Icon::Hand, k); }
-        CursorTheme::Hidden => crate::icons::at(p, o, h * 1.2, crate::icons::Icon::EyeOff, t().text2),
-    }
+pub fn cursor(p: &Painter, o: Pos2, h: f32, theme: CursorTheme) { cursor_tinted(p, o, h, theme, Color32::WHITE) }
+fn cursor_tinted(p: &Painter, o: Pos2, h: f32, theme: CursorTheme, tint: Color32) {
+    use crate::icons::{pointer, Pointer};
+    let which = match theme {
+        CursorTheme::MacDark => Pointer::Dark, CursorTheme::MacLight => Pointer::Light, CursorTheme::Windows => Pointer::Windows,
+        CursorTheme::Dot => Pointer::Dot, CursorTheme::Ring => Pointer::Ring, CursorTheme::Neon => Pointer::Neon, CursorTheme::Hand => Pointer::Hand,
+        CursorTheme::Hidden => { crate::icons::at(p, o, h * 1.2, crate::icons::Icon::EyeOff, theme_text().gamma_multiply(tint.a() as f32 / 255.0)); return; }
+    };
+    pointer(p, o, h, which, tint);
 }
+fn theme_text() -> Color32 { t().text2 }
 /// One click effect at progress `k` (0..1, nothing after 1). `on_light`: keep white effects visible on paper.
 pub fn effect(p: &Painter, c: Pos2, r: f32, s: &CursorStyle, k: f32, on_light: bool) {
     if !(0.0..1.0).contains(&k) { return; }
@@ -144,9 +134,9 @@ pub fn trail(p: &Painter, r: Rect_, s: &CursorStyle, kind: CursorTrail, time: f3
     let w = if t().dark { Color32::WHITE } else { Color32::from_gray(70) };
     match kind {
         CursorTrail::None => {}
-        CursorTrail::Fade => for i in (1..7).rev() { arrow(p, at(time - i as f32 * 0.045), 12.0, w.gamma_multiply(0.22 * (1.0 - i as f32 / 7.0)), Color32::TRANSPARENT, 0.0); },
+        CursorTrail::Fade => for i in (1..7).rev() { cursor_tinted(p, at(time - i as f32 * 0.045), 14.0, s.theme, Color32::WHITE.gamma_multiply(0.3 * (1.0 - i as f32 / 7.0))); },
         CursorTrail::Comet => for i in (1..26).rev() { let k = 1.0 - i as f32 / 26.0; p.circle_filled(at(time - i as f32 * 0.014) + vec2(1.5, 2.0), 3.4 * k, w.gamma_multiply(0.30 * k)); },
         CursorTrail::Sparkle => for i in 1..9 { let k = 1.0 - i as f32 / 9.0; let q = at(time - i as f32 * 0.06) + vec2((i as f32 * 12.9).sin() * 4.5, (i as f32 * 7.3).cos() * 4.5); let z = 3.2 * k; let c = t().accent.gamma_multiply(k); p.line_segment([q - vec2(z, 0.0), q + vec2(z, 0.0)], Stroke::new(1.2, c)); p.line_segment([q - vec2(0.0, z), q + vec2(0.0, z)], Stroke::new(1.2, c)); },
     }
-    cursor(p, at(time), 14.0, s.theme, s.effect_color);
+    cursor(p, at(time), 14.0, s.theme);
 }

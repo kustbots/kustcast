@@ -95,7 +95,7 @@ unsafe fn shell_loop() -> Result<()> {
     let cls = WNDCLASSW { lpfnWndProc: Some(tray_proc), hInstance: inst.into(), lpszClassName: w!("KustcastShell"), ..Default::default() };
     RegisterClassW(&cls);
     let h = CreateWindowExW(WINDOW_EX_STYLE(0), w!("KustcastShell"), w!("KustcastShell"), WINDOW_STYLE(0), 0, 0, 0, 0, None, None, Some(inst.into()), None)?;
-    let (px, n) = icon_rgba(32);
+    let (px, n) = icon_rgba(GetSystemMetrics(SM_CXSMICON).max(16) as usize);
     let icon = make_icon(&px, n as i32)?;
     let mut nid = NOTIFYICONDATAW { cbSize: size_of::<NOTIFYICONDATAW>() as u32, hWnd: h, uID: 1, uFlags: NIF_MESSAGE | NIF_ICON | NIF_TIP, uCallbackMessage: WM_TRAY, hIcon: icon, ..Default::default() };
     let tip = |n: &mut NOTIFYICONDATAW, s: &str| { n.szTip = [0; 128]; for (d, c) in n.szTip.iter_mut().take(127).zip(s.encode_utf16()) { *d = c; } };
@@ -132,33 +132,7 @@ unsafe fn make_icon(rgba: &[u8], n: i32) -> Result<HICON> {
     Ok(ic?)
 }
 
-/// The app icon, drawn in code: a dark tile, the lamp, two arcs of light and the shore line.
-pub fn icon_rgba(n: usize) -> (Vec<u8>, usize) {
-    const S: usize = 4;
-    let mut out = vec![0u8; n * n * 4];
-    let u = 24.0 / n as f32;
-    for y in 0..n { for x in 0..n {
-        let mut acc = [0f32; 4];
-        for sy in 0..S { for sx in 0..S {
-            let px = (x as f32 + (sx as f32 + 0.5) / S as f32) * u;
-            let py = (y as f32 + (sy as f32 + 0.5) / S as f32) * u;
-            // rounded tile
-            let q = ((px - 12.0).abs() - 6.5).max(0.0).hypot(((py - 12.0).abs() - 6.5).max(0.0));
-            if q > 5.3 { continue; }
-            let mut c = [23.0, 24.0, 27.0];
-            let (dx, dy) = (px - 8.2, py - 11.0);
-            let (r, a) = (dx.hypot(dy), dy.atan2(dx).abs());
-            if r < 2.9 { c = [244.0, 179.0, 44.0]; }
-            if ((r - 5.9).abs() < 0.95 && a < 0.95) || ((r - 9.3).abs() < 0.95 && a < 0.72) { c = [236.0, 237.0, 239.0]; }
-            if (py - 18.6).abs() < 0.95 && px > 5.2 && px < 18.8 { c = [236.0, 237.0, 239.0]; }
-            for i in 0..3 { acc[i] += c[i]; }
-            acc[3] += 1.0;
-        } }
-        let o = (y * n + x) * 4;
-        if acc[3] > 0.0 { for i in 0..3 { out[o + i] = (acc[i] / acc[3]) as u8; } out[o + 3] = (acc[3] / (S * S) as f32 * 255.0) as u8; }
-    } }
-    (out, n)
-}
+pub fn icon_rgba(n: usize) -> (Vec<u8>, usize) { (crate::icons::app_icon(n as u32), n) }
 
 /// Find one of our own top-level windows by title.
 pub fn own_window(title: &str) -> Option<isize> {
@@ -292,5 +266,5 @@ mod tests {
         assert_eq!(parse_hotkey("Ctrl+"), None);
     }
     #[test]
-    fn icon_has_shape() { let (p, n) = icon_rgba(32); assert_eq!(p.len(), n * n * 4); assert_eq!(p[3], 0); assert!(p[(16 * 32 + 11) * 4] > 200); }
+    fn icon_has_shape() { let (p, n) = icon_rgba(32); assert_eq!(p.len(), n * n * 4); assert_eq!(p[3], 0); let bright = |f: &dyn Fn(&[u8]) -> bool| p.chunks_exact(4).filter(|c| c[3] == 255 && f(c)).count(); assert!(bright(&|c| c[0] > 220 && c[2] > 220) > 40, "the pointer"); assert!(bright(&|c| c[0] > 200 && c[2] < 110) > 30, "the ring"); }
 }
