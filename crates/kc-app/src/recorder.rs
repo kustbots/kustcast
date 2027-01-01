@@ -22,13 +22,13 @@ pub struct Live { pub rec: Option<Recorder>, pub dir: PathBuf, pub name: String,
 pub struct Skip { pub mic: bool, pub webcam: bool, pub system: bool }
 /// Seconds of silence before the pill says the microphone is not heard.
 const MIC_GRACE: f64 = 4.0;
-pub struct AreaPick { pub monitor: Source, pub tex: egui::TextureHandle, pub rect: Option<Rect>, drag: Option<(Handle, Pos2, Rect)>, placed: bool }
+pub struct AreaPick { pub monitor: Source, pub tex: egui::TextureHandle, pub rect: Option<Rect>, drag: Option<(Handle, Pos2, Rect)> }
 #[derive(Clone, Copy, PartialEq)]
 enum Handle { New, Move, Edge(i8, i8) }
 
 pub struct RecorderUi {
     pub open: bool, pub mode: Mode, pub panel: Option<Panel>, pub phase: Phase,
-    pub sources: Vec<Source>, pub thumbs: HashMap<isize, egui::TextureHandle>, thumbs_at: f64, pub thumbs_busy: bool,
+    pub sources: Vec<Source>, pub thumbs: HashMap<isize, egui::TextureHandle>, thumbs_at: f64, pub thumbs_busy: bool, pub shown: [bool; 2],
     pub mics: Vec<Device>, pub cams: Vec<Device>,
     pub screen: Option<SourceId>, pub window: Option<SourceId>, pub area: Option<(SourceId, kc_core::Rect)>,
     pub pick: Option<AreaPick>, pub note: Option<String>, pub retry: Option<Skip>, pub monitor: Option<crate::mic::Monitor>, pub elevated: bool, pub demo_level: f32, skip: Skip,
@@ -40,16 +40,16 @@ pub struct RecorderUi {
 pub fn key(s: &SourceId) -> isize { match s { SourceId::Monitor(h) | SourceId::Window(h) => *h } }
 
 impl RecorderUi {
-    pub fn new(_s: &Settings) -> Self { Self { open: false, mode: Mode::Screen, panel: None, phase: Phase::Idle, sources: vec![], thumbs: Default::default(), thumbs_at: -9.0, thumbs_busy: false, mics: vec![], cams: vec![], screen: None, window: None, area: None, pick: None, note: None, retry: None, monitor: None, elevated: false, demo_level: 0.0, skip: Skip::default(), size: Vec2::ZERO, dressed: false, pos: None, #[cfg(test)] only: None } }
+    pub fn new(_s: &Settings) -> Self { Self { open: false, mode: Mode::Screen, panel: None, phase: Phase::Idle, sources: vec![], thumbs: Default::default(), thumbs_at: -9.0, thumbs_busy: false, shown: [false; 2], mics: vec![], cams: vec![], screen: None, window: None, area: None, pick: None, note: None, retry: None, monitor: None, elevated: false, demo_level: 0.0, skip: Skip::default(), size: Vec2::ZERO, dressed: false, pos: None, #[cfg(test)] only: None } }
     pub fn busy(&self) -> bool { !matches!(self.phase, Phase::Idle) }
     pub fn bar_builder(&self) -> Option<ViewportBuilder> {
         if !self.open && !self.busy() { return None; }
-        let mut b = ViewportBuilder::default().with_title(BAR_TITLE).with_decorations(false).with_always_on_top().with_resizable(false).with_taskbar(false).with_inner_size(BAR).with_drag_and_drop(false);
+        let mut b = ViewportBuilder::default().with_title(BAR_TITLE).with_decorations(false).with_always_on_top().with_resizable(false).with_taskbar(false).with_visible(false).with_inner_size(BAR).with_drag_and_drop(false);
         if let Some(p) = self.pos { b = b.with_position(p); }
         Some(b)
     }
     pub fn area_builder(&self) -> Option<ViewportBuilder> {
-        self.pick.as_ref().map(|_| ViewportBuilder::default().with_title(AREA_TITLE).with_decorations(false).with_always_on_top().with_resizable(false).with_taskbar(false).with_inner_size([400.0, 300.0]).with_drag_and_drop(false))
+        self.pick.as_ref().map(|_| ViewportBuilder::default().with_title(AREA_TITLE).with_decorations(false).with_always_on_top().with_resizable(false).with_taskbar(false).with_visible(false).with_inner_size([400.0, 300.0]).with_drag_and_drop(false))
     }
     pub fn want_size(&self) -> Vec2 {
         if self.busy() { return PILL + vec2(0.0, if self.pill_warning().is_some() { 34.0 } else { 0.0 }); }
@@ -331,7 +331,7 @@ fn bar(a: &mut App, ui: &mut Ui, full: Rect) {
 }
 fn mic_level(a: &mut App, ctx: &egui::Context) -> f32 {
     let Some(id) = a.settings.mic.clone().filter(|_| !a.offline) else { return a.rec.demo_level };
-    if a.rec.monitor.as_ref().is_none_or(|m| m.id != id) { let c = ctx.clone(); a.rec.monitor = Some(crate::mic::Monitor::start(&id, move || c.request_repaint_of(crate::app::bar_id()))); }
+    if a.rec.monitor.as_ref().is_none_or(|m| m.id != id) { let c = ctx.clone(); a.rec.monitor = Some(crate::mic::Monitor::start(&id, move || crate::app::wake(&c, crate::app::bar_id()))); }
     a.rec.monitor.as_ref().unwrap().level()
 }
 fn vline(ui: &mut Ui, h: f32) { let (r, _) = ui.allocate_exact_size(vec2(9.0, h), Sense::hover()); ui.painter().vline(r.center().x, r.y_range(), Stroke::new(1.0, t().line_strong)); }
@@ -554,19 +554,23 @@ pub fn pick_area(a: &mut App) {
         let i = kc_capture::Image { width: 2, height: 2, rgba: vec![90; 16] };
         let tex = j.ctx.load_texture("area", egui::ColorImage::from_rgba_unmultiplied([i.width as _, i.height as _], &i.rgba), egui::TextureOptions::LINEAR);
         let rect = keep.map(|r| Rect::from_min_size(pos2(r.x, r.y), vec2(r.w, r.h)));
-        Ok(AreaPick { monitor: m, tex, rect, drag: None, placed: false })
+        Ok(AreaPick { monitor: m, tex, rect, drag: None })
     }, |a, r| match r { Ok(p) => { a.rec.pick = Some(p); a.ctx.request_repaint_of(egui::ViewportId::ROOT); } Err(e) => a.rec.note = Some(format!("Could not show the display: {e:#}")) });
 }
-impl AreaPick { pub fn demo(monitor: Source, tex: egui::TextureHandle, rect: Rect) -> Self { Self { monitor, tex, rect: Some(rect), drag: None, placed: true } } }
+impl AreaPick { pub fn demo(monitor: Source, tex: egui::TextureHandle, rect: Rect) -> Self { Self { monitor, tex, rect: Some(rect), drag: None } } }
 
+/// Cover the display with the picker's window `h`, before it is shown.
+pub fn place_area(a: &mut App, h: isize) {
+    let Some(pk) = &a.rec.pick else { return };
+    let m = &pk.monitor;
+    let _ = kc_capture::exclude_from_capture(h, true);
+    platform::place_window(h, m.x, m.y, m.width as i32, m.height as i32);
+}
 /// Full-screen picker over a frozen picture of the display.
 pub fn area_ui(a: &mut App, ui: &mut Ui) {
     let t = t();
     let ctx = ui.ctx().clone();
     let Some(pk) = &mut a.rec.pick else { ctx.request_repaint_of(egui::ViewportId::ROOT); return };
-    if !pk.placed {
-        match platform::own_window(AREA_TITLE) { Some(h) => { let m = &pk.monitor; platform::place_window(h, m.x, m.y, m.width as i32, m.height as i32); let _ = kc_capture::exclude_from_capture(h, true); pk.placed = true; ctx.send_viewport_cmd(ViewportCommand::Focus); } None => crate::app::soon(&ctx, 16) }
-    }
     let full = ui.max_rect();
     let px = vec2(pk.monitor.width as f32, pk.monitor.height as f32);
     let uv = |r: Rect| Rect::from_min_max(((r.min - full.min) / full.size()).to_pos2(), ((r.max - full.min) / full.size()).to_pos2());

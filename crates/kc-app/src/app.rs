@@ -4,7 +4,7 @@ use anyhow::Result;
 use eframe::egui::{self, pos2, vec2, Align2, Color32, Id, Rect, Sense, Stroke, Ui, ViewportCommand, ViewportId};
 use kc_core::{FrameState, Project};
 use kc_render::{Compositor, VideoFrame};
-use std::{path::{Path, PathBuf}, sync::mpsc, time::Duration};
+use std::{path::{Path, PathBuf}, sync::{atomic::{AtomicBool, Ordering}, mpsc}, time::Duration};
 
 pub type Msg = Box<dyn FnOnce(&mut App) + Send>;
 /// Runs work off the UI thread; results come back as closures run on it.
@@ -12,10 +12,18 @@ pub type Msg = Box<dyn FnOnce(&mut App) + Send>;
 pub struct Jobs { tx: mpsc::Sender<Msg>, pub ctx: egui::Context }
 pub fn bar_id() -> ViewportId { ViewportId::from_hash_of("kc-bar") }
 pub fn area_id() -> ViewportId { ViewportId::from_hash_of("kc-area") }
+/// Whether the recorder bar and the area picker exist right now.
+static OPEN: [AtomicBool; 2] = [AtomicBool::new(false), AtomicBool::new(false)];
+/// Repaint one of our windows, if it exists. Asking egui to repaint a window that does not exist makes it
+/// open a blank one in front of everything for a moment.
+pub fn wake(ctx: &egui::Context, id: ViewportId) {
+    let there = if id == bar_id() { OPEN[0].load(Ordering::Acquire) } else if id == area_id() { OPEN[1].load(Ordering::Acquire) } else { true };
+    if there { ctx.request_repaint_of(id); }
+}
 impl Jobs {
     pub fn post(&self, f: impl FnOnce(&mut App) + Send + 'static) {
         let _ = self.tx.send(Box::new(f));
-        for v in [ViewportId::ROOT, bar_id(), area_id()] { self.ctx.request_repaint_of(v); }
+        for v in [ViewportId::ROOT, bar_id(), area_id()] { wake(&self.ctx, v); }
     }
     pub fn run<R: Send + 'static>(&self, name: &str, work: impl FnOnce(&Jobs) -> R + Send + 'static, done: impl FnOnce(&mut App, R) + Send + 'static) {
         let j = self.clone();
@@ -369,9 +377,31 @@ unsafe impl<T> Send for UiThread<T> {}
 unsafe impl<T> Sync for UiThread<T> {}
 impl<T> UiThread<T> { fn get(&self) -> &T { &self.0 } }
 
+/// Opens and closes the bar and the area picker. They are created hidden and shown once, at their final size.
+/// Also runs while the main window is hidden, when egui would otherwise not draw anything.
+fn windows(a: &mut App, ctx: &egui::Context) {
+    let want = [a.rec.open || a.rec.busy(), a.rec.pick.is_some()];
+    for (i, id, title) in [(0, bar_id(), crate::recorder::BAR_TITLE), (1, area_id(), crate::recorder::AREA_TITLE)] {
+        if !want[i] { a.rec.shown[i] = false; }
+        if want[i] != OPEN[i].load(Ordering::Acquire) {
+            ctx.send_viewport_cmd_to(ViewportId::ROOT, ViewportCommand::RequestPaintWhileHidden);
+            ctx.request_repaint_of(ViewportId::ROOT);
+        } else if want[i] && !a.rec.shown[i] {
+            if let Some(h) = platform::own_window(title) {
+                if i == 1 { crate::recorder::place_area(a, h); }
+                a.rec.shown[i] = true;
+                ctx.send_viewport_cmd_to(id, ViewportCommand::Visible(true));
+                ctx.send_viewport_cmd_to(id, ViewportCommand::Focus);
+                ctx.request_repaint_of(id);
+            }
+            ctx.request_repaint_of(ViewportId::ROOT);
+        }
+    }
+}
+
 pub struct Shell { pub app: std::rc::Rc<std::cell::RefCell<App>> }
 impl eframe::App for Shell {
-    fn logic(&mut self, _ctx: &egui::Context, _f: &mut eframe::Frame) { self.app.borrow_mut().pump(); }
+    fn logic(&mut self, ctx: &egui::Context, _f: &mut eframe::Frame) { let mut a = self.app.borrow_mut(); a.pump(); windows(&mut a, ctx); }
     fn ui(&mut self, ui: &mut Ui, _f: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
         {
@@ -384,8 +414,10 @@ impl eframe::App for Shell {
             a.main_ui(ui);
         }
         let (bar, area) = { let a = self.app.borrow(); (a.rec.bar_builder(), a.rec.area_builder()) };
+        let there = [bar.is_some(), area.is_some()];
         if let Some(b) = bar { let app = UiThread(self.app.clone()); ctx.show_viewport_deferred(bar_id(), b, move |ui, _| { let mut a = app.get().borrow_mut(); a.pump(); crate::recorder::bar_ui(&mut a, ui); }); }
         if let Some(b) = area { let app = UiThread(self.app.clone()); ctx.show_viewport_deferred(area_id(), b, move |ui, _| { let mut a = app.get().borrow_mut(); a.pump(); crate::recorder::area_ui(&mut a, ui); }); }
+        for (o, t) in OPEN.iter().zip(there) { o.store(t, Ordering::Release); }
     }
     fn clear_color(&self, _v: &egui::Visuals) -> [f32; 4] { t().panel.to_normalized_gamma_f32() }
     fn on_exit(&mut self) {
@@ -397,3 +429,22 @@ impl eframe::App for Shell {
     }
 }
 pub fn soon(ctx: &egui::Context, ms: u64) { ctx.request_repaint_after(Duration::from_millis(ms)); }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    /// A finished job must not make egui open a blank window for a bar or picker that is closed.
+    #[test]
+    fn jobs_do_not_open_windows() {
+        let ctx = egui::Context::default();
+        ctx.run_ui(Default::default(), |_| {}).textures_delta.clear();
+        let (tx, _rx) = mpsc::channel();
+        Jobs { tx, ctx: ctx.clone() }.post(|_| {});
+        wake(&ctx, bar_id());
+        // The pass of another window: egui only drops unknown windows in the main window's own pass.
+        let child = ViewportId::from_hash_of("other");
+        let mut o = ctx.run_ui(egui::RawInput { viewport_id: child, viewports: std::iter::once((child, Default::default())).collect(), ..Default::default() }, |_| {});
+        o.textures_delta.clear();
+        assert!(!o.viewport_output.contains_key(&bar_id()) && !o.viewport_output.contains_key(&area_id()), "a closed window was opened");
+    }
+}
