@@ -34,7 +34,10 @@ impl Default for Settings {
         caption_language: "en".into(), timeline_h: 268.0,
     } }
 }
-pub fn dir() -> PathBuf { PathBuf::from(std::env::var_os("APPDATA").unwrap_or_else(|| std::env::temp_dir().into())).join("Kustcast") }
+pub fn dir() -> PathBuf {
+    // Tests must never touch the real settings.
+    if cfg!(test) { return std::env::temp_dir().join(format!("kc-app-settings-{}", std::process::id())); }
+    PathBuf::from(std::env::var_os("APPDATA").unwrap_or_else(|| std::env::temp_dir().into())).join("Kustcast") }
 impl Settings {
     pub fn load() -> Self {
         match std::fs::read(dir().join("settings.json")) { Ok(b) => serde_json::from_slice(&b).unwrap_or_else(|e| { log::warn!("settings reset: {e}"); Self::default() }), Err(_) => Self::default() }

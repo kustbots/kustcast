@@ -185,7 +185,7 @@ fn form(a: &mut App, ui: &mut Ui) {
     let t = t();
     ui.spacing_mut().item_spacing.y = 8.0;
     ui.label(egui::RichText::new("App studio").font(bold(18.0)));
-    hint(ui, "The copy runs hidden in the background and never touches your mouse, keyboard or open windows. Only the clipboard is shared.");
+    hint(ui, "The copy runs hidden in the background and doesn't use your mouse or keyboard. Only the clipboard is shared.");
     ui.add_space(6.0);
     let off = a.studio.state == State::Off;
     segmented_h(ui, "drive", &mut a.studio.drive, &[(Drive::Hand, "Drive by hand"), (Drive::Script, "Run a script")], 32.0);

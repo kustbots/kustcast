@@ -33,11 +33,14 @@ pub struct RecorderUi {
     pub screen: Option<SourceId>, pub window: Option<SourceId>, pub area: Option<(SourceId, kc_core::Rect)>,
     pub pick: Option<AreaPick>, pub note: Option<String>, pub retry: Option<Skip>, pub monitor: Option<crate::mic::Monitor>, pub elevated: bool, pub demo_level: f32, skip: Skip,
     size: Vec2, dressed: bool, pos: Option<Pos2>,
+    /// Tests: list only windows with this title, take no pictures of anything else, and log no input on displays.
+    #[cfg(test)]
+    pub only: Option<String>,
 }
 pub fn key(s: &SourceId) -> isize { match s { SourceId::Monitor(h) | SourceId::Window(h) => *h } }
 
 impl RecorderUi {
-    pub fn new(_s: &Settings) -> Self { Self { open: false, mode: Mode::Screen, panel: None, phase: Phase::Idle, sources: vec![], thumbs: Default::default(), thumbs_at: -9.0, thumbs_busy: false, mics: vec![], cams: vec![], screen: None, window: None, area: None, pick: None, note: None, retry: None, monitor: None, elevated: false, demo_level: 0.0, skip: Skip::default(), size: Vec2::ZERO, dressed: false, pos: None } }
+    pub fn new(_s: &Settings) -> Self { Self { open: false, mode: Mode::Screen, panel: None, phase: Phase::Idle, sources: vec![], thumbs: Default::default(), thumbs_at: -9.0, thumbs_busy: false, mics: vec![], cams: vec![], screen: None, window: None, area: None, pick: None, note: None, retry: None, monitor: None, elevated: false, demo_level: 0.0, skip: Skip::default(), size: Vec2::ZERO, dressed: false, pos: None, #[cfg(test)] only: None } }
     pub fn busy(&self) -> bool { !matches!(self.phase, Phase::Idle) }
     pub fn bar_builder(&self) -> Option<ViewportBuilder> {
         if !self.open && !self.busy() { return None; }
@@ -96,9 +99,15 @@ fn refresh_sources(a: &mut App) {
     if a.offline || a.rec.thumbs_busy { return; }
     a.rec.thumbs_busy = true;
     a.rec.thumbs_at = a.ctx.time();
-    a.jobs.run("sources", |j| {
+    #[cfg(test)]
+    let only = a.rec.only.clone();
+    a.jobs.run("sources", move |j| {
         let s = match kc_capture::list_sources() { Ok(s) => s, Err(e) => { let m = format!("Could not list screens: {e:#}"); j.post(move |a| a.rec.note = Some(m)); vec![] } };
+        #[cfg(test)]
+        let s: Vec<Source> = s.into_iter().filter(|s| only.as_ref().is_none_or(|o| matches!(s.id, SourceId::Monitor(_)) || s.title == *o)).collect();
         let list = s.clone();
+        #[cfg(test)]
+        let s: Vec<Source> = s.into_iter().filter(|s| only.is_none() || matches!(s.id, SourceId::Window(_))).collect();
         j.post(move |a| {
             let r = &mut a.rec;
             r.sources = list;
@@ -149,6 +158,8 @@ fn start(a: &mut App) {
     let sk = std::mem::take(&mut a.rec.skip);
     let o = RecordOptions { source: src.id, area: if a.rec.mode == Mode::Area { a.rec.area.as_ref().map(|x| x.1) } else { None }, fps: a.settings.fps, mic: a.settings.mic.clone().filter(|_| !sk.mic), system_audio: a.settings.system_audio && !sk.system, webcam: a.settings.webcam.clone().filter(|_| !sk.webcam), out_dir: dir.clone(), record_input: true };
     let popups = a.rec.mode == Mode::Window && a.settings.window_popups;
+    #[cfg(test)]
+    let o = RecordOptions { record_input: !(a.rec.only.is_some() && (popups || a.rec.mode != Mode::Window)), ..o };
     // Free the microphone for the recorder.
     a.rec.monitor = None;
     a.rec.phase = Phase::Starting;
@@ -537,7 +548,10 @@ pub fn pick_area(a: &mut App) {
     let Some(m) = mons.iter().find(|s| x >= s.x && x < s.x + s.width as i32 && y >= s.y && y < s.y + s.height as i32).or(mons.first()).map(|s| (*s).clone()) else { a.rec.note = Some("No display found".into()); return };
     let keep = a.rec.area.as_ref().filter(|x| x.0 == m.id).map(|x| x.1);
     a.jobs.run("area", move |j| -> Result<AreaPick> {
+        #[cfg(not(test))]
         let i = kc_capture::thumbnail(&m.id, m.width)?;
+        #[cfg(test)]
+        let i = kc_capture::Image { width: 2, height: 2, rgba: vec![90; 16] };
         let tex = j.ctx.load_texture("area", egui::ColorImage::from_rgba_unmultiplied([i.width as _, i.height as _], &i.rgba), egui::TextureOptions::LINEAR);
         let rect = keep.map(|r| Rect::from_min_size(pos2(r.x, r.y), vec2(r.w, r.h)));
         Ok(AreaPick { monitor: m, tex, rect, drag: None, placed: false })

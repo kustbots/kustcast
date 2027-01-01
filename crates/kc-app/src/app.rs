@@ -77,6 +77,8 @@ pub struct App {
     pub offline: bool,
     pub quitting: bool,
     rebind: Option<usize>,
+    /// Global shortcuts another program already owns.
+    pub taken: [bool; 3],
     dressed: bool,
 }
 
@@ -88,7 +90,7 @@ impl App {
         theme::apply(&ctx, settings.light());
         let mut a = Self {
             ctx, jobs, rx, gpu, screen: Screen::Library, sheet: None, toasts: Default::default(), library: Default::default(), rec: RecorderUi::new(&settings), studio: Default::default(), editor: None, export: ExportUi::new(&settings),
-            style_clip: None, has_ffmpeg: true, settings, offline, quitting: false, rebind: None, dressed: offline,
+            style_clip: None, has_ffmpeg: true, settings, offline, quitting: false, rebind: None, taken: [false; 3], dressed: offline,
         };
         if !offline {
             a.library.refresh(&a.jobs, &a.settings.save_dir);
@@ -137,7 +139,11 @@ impl App {
             Marker => crate::recorder::mark(self),
             TrayOpen => if !self.rec.busy() { self.rec.open = false; self.show_main(true); },
             TrayQuit => { self.quitting = true; self.ctx.send_viewport_cmd_to(ViewportId::ROOT, ViewportCommand::Close); self.ctx.request_repaint_of(ViewportId::ROOT); }
-            HotkeyTaken(i) => self.toasts.add(Tone::Bad, format!("{} is used by another program. Pick a different shortcut in Settings.", self.settings.hotkeys[i as usize])),
+            Hotkeys(taken) => {
+                self.taken = taken;
+                let v: Vec<&str> = (0..3).filter(|i| taken[*i]).map(|i| self.settings.hotkeys[i].as_str()).collect();
+                if !v.is_empty() { let s = format!("{} {} used by another program. Pick a different shortcut in Settings.", v.join(" and "), if v.len() == 1 { "is" } else { "are" }); self.toasts.add(Tone::Bad, s); }
+            }
         }
     }
 
@@ -260,7 +266,9 @@ impl App {
         for (i, n) in ["Start or stop", "Pause", "Mark a zoom"].into_iter().enumerate() {
             field(ui, n, |ui| {
                 let on = self.rebind == Some(i);
+                if self.taken[i] && !on { ui.spacing_mut().item_spacing.x = 8.0; }
                 if btn(if on { "Press keys…" } else { &self.settings.hotkeys[i] }).w(160.0).on(on).show(ui).clicked() { self.rebind = if on { None } else { Some(i) }; }
+                if self.taken[i] && !on { let (r, _) = ui.allocate_exact_size(vec2(14.0, theme::ROW), Sense::hover()); crate::icons::at(ui.painter(), r.center(), 14.0, Icon::Warn, t().rec); ui.label(egui::RichText::new("Used by another program").font(font(12.0)).color(t().text2)); }
             });
         }
         if let Some(i) = self.rebind {

@@ -2,6 +2,8 @@
 mod app;
 mod demo;
 mod editor;
+#[cfg(test)]
+mod e2e;
 mod export;
 mod icons;
 mod library;

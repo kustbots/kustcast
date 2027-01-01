@@ -84,7 +84,7 @@ pub fn run(args: &[String]) -> Result<()> {
     let passes = 24;
     let shown = match base {
         "library" => { if sub == "empty" { a.library.loaded = true; } else { demo::library(&mut a, &art); } if sub == "recover" { a.library.broken = vec![crate::library::Broken { dir: r"D:\Videos\Kustcast\Waybill 2027-01-01 10.22.41.kustcast".into(), found: None }]; } 0 }
-        "settings" | "shortcuts" | "ffmpeg" => { demo::library(&mut a, &art); a.sheet = Some(match base { "settings" => Sheet::Settings, "shortcuts" => Sheet::Shortcuts, _ => Sheet::Ffmpeg }); a.has_ffmpeg = base != "ffmpeg"; 0 }
+        "settings" | "shortcuts" | "ffmpeg" => { demo::library(&mut a, &art); a.sheet = Some(match base { "settings" => Sheet::Settings, "shortcuts" => Sheet::Shortcuts, _ => Sheet::Ffmpeg }); a.has_ffmpeg = base != "ffmpeg"; a.taken[0] = sub == "taken"; 0 }
         "editor" | "export" => {
             let t = match sub { "text" => 1.6, "wide" => 2.4, "box" => 13.9, _ => 4.1 };
             let real = opt("--project").map(std::path::PathBuf::from);

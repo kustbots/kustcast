@@ -24,7 +24,7 @@ A free, open-source screen recorder for Windows that makes product demos and tut
 
 ## App studio: record a hidden copy of an app
 
-Give Kustcast a website or a program. It opens a private copy off-screen, and you control it from inside Kustcast while your own mouse, keyboard and windows stay yours. You can also write the demo as a script and re-record it whenever your product changes.
+Give Kustcast a website or a program. It opens a private copy off-screen, and you control it from inside Kustcast without using your own mouse or keyboard, so you can keep working. You can also write the demo as a script and re-record it whenever your product changes.
 
 ![App studio](docs/studio.png)
 
@@ -82,6 +82,7 @@ This is an early release.
 - Webcam recording hasn't been tested with a physical camera.
 - Menus that open as separate windows are missing from window recordings. Turn on *Include menus and pop-ups*, or record an area.
 - Input to programs running as administrator isn't seen, so those clicks don't zoom.
+- App studio shares your clipboard, and some programs may briefly take focus when their hidden copy starts.
 - Windows only.
 
 Bug reports are very welcome. See [CONTRIBUTING.md](CONTRIBUTING.md) and [ARCHITECTURE.md](ARCHITECTURE.md).

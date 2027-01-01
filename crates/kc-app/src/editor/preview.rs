@@ -24,7 +24,7 @@ pub fn ui(a: &mut App, ui: &mut Ui, stage: Rect) {
     // Draw at screen pixels, at most the 1080p canvas.
     let even = |v: f32, m: u32| (((v * ppp / 2.0).round() as u32) * 2).clamp(2, m);
     let px = (even(size.x, cw), even(size.y, ch));
-    let key = (e.rev, e.player.t.to_bits(), e.media.last.as_ref().map(|f| f.t.to_bits()).unwrap_or(1) ^ e.media.last_cam.as_ref().map(|f| f.t.to_bits().rotate_left(7)).unwrap_or(0), px);
+    let key = (e.rev * 2 + e.player.playing as u64, e.player.t.to_bits(), e.media.last.as_ref().map(|f| f.t.to_bits()).unwrap_or(1) ^ e.media.last_cam.as_ref().map(|f| f.t.to_bits().rotate_left(7)).unwrap_or(0), px);
     if let Some(g) = gpu {
         if e.shown != Some(key) {
             match g.compose(&e.p, &e.dir, &e.frame, e.media.last.as_ref(), e.media.last_cam.as_ref(), px) { Ok(id) => { e.tex = Some(id); e.gpu_error = None; } Err(x) => { if e.gpu_error.is_none() { log::error!("preview: {x}"); } e.gpu_error = Some(x); } }

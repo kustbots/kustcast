@@ -11,7 +11,8 @@ use windows::{core::{w, BOOL, PCWSTR}, Win32::{
 pub fn wide(s: impl AsRef<std::ffi::OsStr>) -> Vec<u16> { s.as_ref().encode_wide().chain([0]).collect() }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Event { ToggleRecord, Pause, Marker, TrayOpen, TrayRecord, TrayQuit, HotkeyTaken(u8) }
+pub enum Event { ToggleRecord, Pause, Marker, TrayOpen, TrayRecord, TrayQuit, /// After registering: which of the three another program already owns.
+    Hotkeys([bool; 3]) }
 
 /// A hotkey like "Ctrl+Alt+R".
 pub fn parse_hotkey(s: &str) -> Option<(u32, u32)> {
@@ -38,6 +39,10 @@ static KEYS: std::sync::Mutex<[Option<(u32, u32)>; 3]> = std::sync::Mutex::new([
 const WM_TRAY: u32 = WM_APP + 1;
 const WM_REKEY: u32 = WM_APP + 2;
 const WM_TIPTEXT: u32 = WM_APP + 3;
+const WM_RETRAY: u32 = WM_APP + 4;
+static TASKBAR: AtomicU32 = AtomicU32::new(0);
+/// The tray icon is showing.
+pub static TRAY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 /// Runs a hidden window on its own thread for global hotkeys and the tray icon.
 pub fn start_shell(keys: [Option<(u32, u32)>; 3], sink: impl Fn(Event) + Send + Sync + 'static) {
@@ -52,12 +57,16 @@ fn emit(e: Event) { if let Some(s) = SINK.get() { s(e) } }
 
 unsafe fn register() {
     let k = *KEYS.lock().unwrap();
+    let mut taken = [false; 3];
     for (i, k) in k.iter().enumerate() {
         let _ = UnregisterHotKey(None, i as i32 + 1);
-        if let Some((m, vk)) = k { if RegisterHotKey(None, i as i32 + 1, HOT_KEY_MODIFIERS(*m) | MOD_NOREPEAT, *vk).is_err() { emit(Event::HotkeyTaken(i as u8)); } }
+        if let Some((m, vk)) = k { if RegisterHotKey(None, i as i32 + 1, HOT_KEY_MODIFIERS(*m) | MOD_NOREPEAT, *vk).is_err() { taken[i] = true; } }
     }
+    emit(Event::Hotkeys(taken));
 }
 unsafe extern "system" fn tray_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
+    // Explorer restarted and forgot every tray icon.
+    if msg != 0 && msg == TASKBAR.load(Ordering::Relaxed) { post(WM_RETRAY, 0); return LRESULT(0); }
     if msg == WM_TRAY {
         match lp.0 as u32 & 0xffff {
             WM_LBUTTONUP => emit(Event::TrayOpen),
@@ -91,13 +100,16 @@ unsafe fn shell_loop() -> Result<()> {
     let mut nid = NOTIFYICONDATAW { cbSize: size_of::<NOTIFYICONDATAW>() as u32, hWnd: h, uID: 1, uFlags: NIF_MESSAGE | NIF_ICON | NIF_TIP, uCallbackMessage: WM_TRAY, hIcon: icon, ..Default::default() };
     let tip = |n: &mut NOTIFYICONDATAW, s: &str| { n.szTip = [0; 128]; for (d, c) in n.szTip.iter_mut().take(127).zip(s.encode_utf16()) { *d = c; } };
     tip(&mut nid, "Kustcast");
-    let _ = Shell_NotifyIconW(NIM_ADD, &nid);
+    TASKBAR.store(RegisterWindowMessageW(w!("TaskbarCreated")), Ordering::Relaxed);
+    let add = |n: &NOTIFYICONDATAW| { let ok = Shell_NotifyIconW(NIM_ADD, n).as_bool(); TRAY.store(ok, Ordering::Release); if !ok { log::warn!("the tray icon could not be added"); } };
+    add(&nid);
     register();
     let mut m = MSG::default();
     while GetMessageW(&mut m, None, 0, 0).0 > 0 {
         if m.hwnd.is_invalid() { match m.message {
             WM_HOTKEY => emit([Event::ToggleRecord, Event::Pause, Event::Marker][(m.wParam.0.clamp(1, 3)) - 1]),
             WM_REKEY => register(),
+            WM_RETRAY => add(&nid),
             WM_TIPTEXT => { tip(&mut nid, if m.wParam.0 == 1 { "Kustcast is recording" } else { "Kustcast" }); let _ = Shell_NotifyIconW(NIM_MODIFY, &nid); }
             _ => {}
         } }
@@ -257,10 +269,16 @@ pub fn keep_com_alive() {
 }
 pub fn message(s: &str) { unsafe { MessageBoxW(None, PCWSTR(wide(s).as_ptr()), w!("Kustcast"), MB_OK | MB_ICONERROR); } }
 /// Bring a window someone chose to the front (restoring it), before filming its place on screen.
-pub fn raise(hwnd: isize) { unsafe { let h = HWND(hwnd as _); if IsIconic(h).as_bool() { let _ = ShowWindowAsync(h, SW_RESTORE); } let _ = SetForegroundWindow(h); } }
+pub fn raise(hwnd: isize) { if cfg!(test) { return; } unsafe { let h = HWND(hwnd as _); if IsIconic(h).as_bool() { let _ = ShowWindowAsync(h, SW_RESTORE); } let _ = SetForegroundWindow(h); } }
 /// 0 = visible to capture, 1 = black box, 0x11 = left out.
 pub fn affinity(hwnd: isize) -> Option<u32> { let mut a = 0; unsafe { GetWindowDisplayAffinity(HWND(hwnd as _), &mut a).ok()?; } Some(a) }
 pub fn cursor_pos() -> (i32, i32) { let mut p = POINT::default(); unsafe { let _ = GetCursorPos(&mut p); } (p.x, p.y) }
+
+/// What Windows would send the shell thread, for tests.
+#[cfg(test)]
+pub fn fake_hotkey(i: usize) { post(WM_HOTKEY, i + 1); }
+#[cfg(test)]
+pub fn fake_tray_click() { unsafe { if let Ok(h) = FindWindowExW(None, None, w!("KustcastShell"), None) { let mut pid = 0; GetWindowThreadProcessId(h, Some(&mut pid)); if pid == GetCurrentProcessId() { let _ = PostMessageW(Some(h), WM_TRAY, WPARAM(1), LPARAM(WM_LBUTTONUP as isize)); } } } }
 
 #[cfg(test)]
 mod tests {

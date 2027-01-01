@@ -222,6 +222,7 @@ impl Editor {
         self.tick(now);
         if self.scene_dirty { self.scene = Scene::new(&self.p, &self.ev); self.scene_dirty = false; }
         self.frame = self.scene.frame(&self.p, self.player.t);
+        if !self.player.playing { still(&mut self.frame); }
         let ts = self.frame.t_src;
         let step = 1.5 / self.p.recording.fps.clamp(1.0, 60.0) as f64;
         let m = &mut self.media;
@@ -402,6 +403,9 @@ impl Editor {
 }
 pub fn same_dir(a: &Option<Editor>, d: &Path) -> bool { a.as_ref().is_some_and(|e| e.dir == d) }
 
+/// A stopped picture shows no motion blur, so text can be read while editing. Exports are not touched.
+fn still(f: &mut kc_core::FrameState) { f.prev_camera = f.camera; f.cursor.vx = 0.0; f.cursor.vy = 0.0; }
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -548,6 +552,20 @@ mod tests {
         s.drag(pos2(500.0, 300.0), pos2(700.0, 200.0));
         let ZoomFocus::Fixed { x, y } = s.e().p.zooms[0].focus else { panic!("still following") };
         assert!((0.0..1.0).contains(&x) && (0.0..1.0).contains(&y));
+    }
+    #[test]
+    fn paused_pictures_are_sharp_and_only_the_preview_is() {
+        let mut s = Sim::new();
+        // Half-way into the first zoom's move.
+        let t = s.e().p.zooms[0].start + 0.3;
+        s.e().seek(t); s.step(vec![]);
+        let out = { let e = s.e(); let t = e.player.t; e.scene.frame(&e.p, t) };
+        assert!(out.prev_camera != out.camera, "pick a moment that moves");
+        let f = s.e().frame.clone();
+        assert!(f.camera == out.camera && f.prev_camera == out.camera && f.cursor.vx == 0.0);
+        s.key(Key::Space, Default::default()); s.step(vec![]);
+        let (f, on) = (s.e().frame.clone(), s.e().player.playing);
+        assert!(on && f.prev_camera != f.camera);
     }
     #[test]
     fn every_tab_and_sheet_draws() {
