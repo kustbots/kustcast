@@ -19,6 +19,25 @@ fn join<'a>(words: impl Iterator<Item = &'a str>) -> String {
     s
 }
 
+/// A line that only overflowed would leave a word or two alone in the next caption: share the words out instead.
+fn balance(groups: &mut [Vec<CaptionWord>]) {
+    let width = |g: &[CaptionWord]| join(g.iter().map(|w| w.text.as_str())).chars().count();
+    for i in 1..groups.len() {
+        let (head, tail) = groups.split_at_mut(i);
+        let (prev, next) = (&mut head[i - 1], &mut tail[0]);
+        let ends = prev.last().is_some_and(|w| w.text.ends_with(['.', '!', '?', '…', '。', '！', '？']));
+        let pause = next[0].start - prev[prev.len() - 1].end > PAUSE;
+        if ends || pause || width(next) >= MAX_CHARS / 3 { continue; }
+        while prev.len() > 1 && width(next) < width(prev) {
+            let mut moved = vec![prev[prev.len() - 1].clone()];
+            moved.extend(next.iter().cloned());
+            if width(&moved) > MAX_CHARS || moved[moved.len() - 1].end - moved[0].start > MAX_SECONDS { break; }
+            *next = moved;
+            prev.pop();
+        }
+    }
+}
+
 /// Group words into readable captions (max ~42 chars, break on pauses and punctuation).
 pub fn group_words(words: &[CaptionWord], project: &mut Project) -> Vec<Caption> {
     let mut ws: Vec<CaptionWord> = words.iter().filter(|w| !w.text.trim().is_empty() && w.start.is_finite() && w.end.is_finite())
@@ -38,6 +57,7 @@ pub fn group_words(words: &[CaptionWord], project: &mut Project) -> Vec<Caption>
         }
         groups.push(vec![w]);
     }
+    balance(&mut groups);
     let starts: Vec<f64> = groups.iter().map(|g| g[0].start).collect();
     groups.into_iter().enumerate().map(|(i, g)| {
         // Linger a little, so that short lines can be read and captions do not blink between words.
@@ -172,4 +192,25 @@ pub fn parse_srt(s: &str, project: &mut Project) -> anyhow::Result<Vec<Caption>>
     anyhow::ensure!(found, "no captions found in this file");
     out.sort_by(|a, b| a.start.total_cmp(&b.start));
     Ok(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn words(text: &str) -> Vec<CaptionWord> {
+        text.split(' ').enumerate().map(|(i, w)| CaptionWord { start: i as f64 * 0.3, end: i as f64 * 0.3 + 0.25, text: w.into() }).collect()
+    }
+    #[test]
+    fn no_orphan_words() {
+        let text = "This is Waybill, where we keep track of every parcel.";
+        let c = group_words(&words(text), &mut Project::default());
+        assert_eq!(c.iter().map(|c| c.text.as_str()).collect::<Vec<_>>().join(" "), text);
+        assert!(c.iter().all(|c| c.words.len() > 2 && c.text.chars().count() <= MAX_CHARS), "{c:?}");
+        assert!(c.windows(2).all(|w| w[0].end <= w[1].start));
+    }
+    #[test]
+    fn a_short_sentence_stays_whole() {
+        let c = group_words(&words("Click here to save your work. Done."), &mut Project::default());
+        assert_eq!(c.last().unwrap().text, "Done.");
+    }
 }

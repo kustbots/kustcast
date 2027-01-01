@@ -428,7 +428,8 @@ impl Media {
 /// A GPU device of our own, for work without a window. Prefers the fast adapter; falls back to software.
 pub fn headless() -> Result<(wgpu::Device, wgpu::Queue)> {
     let mut last = String::new();
-    for backends in [wgpu::Backends::DX12, wgpu::Backends::VULKAN, wgpu::Backends::all()] {
+    // Never probe OpenGL: on some AMD drivers that hangs.
+    for backends in [wgpu::Backends::DX12, wgpu::Backends::VULKAN] {
         let inst = wgpu::Instance::new(wgpu::InstanceDescriptor { backends, ..wgpu::InstanceDescriptor::new_without_display_handle() });
         for force_fallback_adapter in [false, true] {
             let a = match pollster::block_on(inst.request_adapter(&wgpu::RequestAdapterOptions { power_preference: wgpu::PowerPreference::HighPerformance, force_fallback_adapter, ..Default::default() })) { Ok(a) => a, Err(e) => { last = e.to_string(); continue } };
