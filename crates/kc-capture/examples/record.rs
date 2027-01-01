@@ -3,6 +3,7 @@
 //!   record thumb <source> <out.ppm>
 //!   record live <source> <secs>
 //!   record import <file> <dir>
+//!   record recover <dir>
 //!   record rec <source> <secs> <dir> [--fps N] [--mic [id]] [--system] [--webcam] [--area x,y,w,h] [--pause at,len] [--no-input] [--mark t]
 //! <source> is m0, m1... for displays, or w:<part of a window title>.
 use kc_capture::*;
@@ -40,6 +41,10 @@ fn main() -> anyhow::Result<()> {
             while t.elapsed().as_secs_f64() < a[2].parse()? { if v.latest().is_some() { n += 1; } std::thread::sleep(Duration::from_millis(2)); }
             println!("{n} frames in {:?}", t.elapsed());
         }
+        Some("recover") => match recover(a[1].as_ref())? {
+            Some((r, e)) => println!("{r:#?}\nmoves={} clicks={} markers={:?}", e.moves.len(), e.clicks.len(), e.markers),
+            None => println!("nothing to recover"),
+        },
         Some("import") => println!("{:#?}", import_video(a[1].as_ref(), a[2].as_ref())?),
         Some("rec") => {
             let src = find(&a[1])?;

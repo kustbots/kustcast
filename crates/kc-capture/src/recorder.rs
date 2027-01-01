@@ -4,9 +4,9 @@ use crate::clock::{frame_count, qpc, Clock, SEC};
 use crate::input::InputRecorder;
 use crate::video::{self, VideoJob};
 use crate::webcam::{self, Plug, WebcamJob};
-use crate::{win, RecClock, RecordOptions, SourceId, Stats};
+use crate::{journal, win, RecClock, RecordOptions, SourceId, Stats};
 use anyhow::{anyhow, Context, Result};
-use kc_core::{InputEvents, Project, Recording};
+use kc_core::{InputEvents, Recording};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::mpsc::{sync_channel, Receiver, SyncSender};
@@ -20,7 +20,10 @@ pub struct Shared {
     pub clock: Clock, pub stop: AtomicBool, pub frames: AtomicU64, pub dropped: AtomicU64,
     /// f32 bits.
     pub mic_level: AtomicU32, pub system_level: AtomicU32,
-    failure: Mutex<Option<String>>, warnings: Mutex<Vec<String>>, markers: Mutex<Vec<f64>>,
+    pub markers: Mutex<Vec<f64>>,
+    /// Source time of the webcam's first picture.
+    pub webcam_start: Mutex<Option<f64>>,
+    failure: Mutex<Option<String>>, warnings: Mutex<Vec<String>>,
 }
 impl Shared {
     pub fn fail(&self, m: &str) { log::error!("{m}"); self.failure.lock().unwrap_or_else(|e| e.into_inner()).get_or_insert_with(|| m.to_string()); }
@@ -44,7 +47,7 @@ fn wait<R>(rx: Receiver<Result<R>>, secs: u64, what: &str) -> Result<R> { rx.rec
 pub struct Recorder {
     s: Arc<Shared>, o: RecordOptions, size: (u32, u32), dpi: f32, name: String,
     video: Option<JoinHandle<Result<u64>>>, mic: Option<JoinHandle<Result<()>>>, system: Option<JoinHandle<Result<()>>>, webcam: Option<JoinHandle<Result<f64>>>,
-    plug: Arc<Plug>, input: Option<InputRecorder>,
+    plug: Arc<Plug>, input: Option<InputRecorder>, journal: Option<JoinHandle<()>>,
 }
 const FILES: [&str; 4] = ["screen.mp4", "mic.wav", "system.wav", "webcam.mp4"];
 
@@ -58,12 +61,12 @@ impl Recorder {
         std::fs::create_dir_all(&o.out_dir).with_context(|| format!("Cannot create {}", o.out_dir.display()))?;
         if let SourceId::Window(w) = o.source { restore(w); }
         let name = match o.source { SourceId::Window(w) => win::window_title(win::hwnd(w)), SourceId::Monitor(_) => crate::list_sources().ok().and_then(|l| l.into_iter().find(|x| x.id == o.source)).map(|x| x.title).unwrap_or_else(|| "Display".into()) };
-        let mut r = Recorder { s: Arc::new(Shared::default()), size: (0, 0), dpi: win::dpi_scale(&o.source), name, o, video: None, mic: None, system: None, webcam: None, plug: Default::default(), input: None };
+        let mut r = Recorder { s: Arc::new(Shared::default()), size: (0, 0), dpi: win::dpi_scale(&o.source), name, o, video: None, mic: None, system: None, webcam: None, plug: Default::default(), input: None, journal: None };
         match r.open() {
             Ok(()) => { r.s.clock.begin(qpc()); Ok(r) }
             Err(e) => {
                 let _ = r.shutdown();
-                for f in FILES { let _ = std::fs::remove_file(r.o.out_dir.join(f)); }
+                for f in FILES.into_iter().chain([journal::STATE]) { let _ = std::fs::remove_file(r.o.out_dir.join(f)); }
                 Err(e)
             }
         }
@@ -95,8 +98,19 @@ impl Recorder {
         }
         self.size = wait(video, 12, "Screen capture")?;
         for (rx, secs, what) in waits { wait(rx, secs, what)?; }
-        if o.record_input { self.input = Some(InputRecorder::start(o.source.clone(), o.area, self.size, s)?); }
+        if o.record_input { self.input = Some(InputRecorder::start(o.source.clone(), o.area, self.size, s.clone())?); }
+        // From here on a crash can be undone. An offset above zero means "not known yet".
+        let mut rec = self.describe(0.0, o.mic.is_some(), o.system_audio, o.webcam.is_some());
+        if o.webcam.is_some() { rec.webcam_offset = 1.0; }
+        self.journal = Some(journal::start(o.out_dir.clone(), rec, self.input.as_ref().map(|i| i.tap.clone()), s)?);
         Ok(())
+    }
+    fn describe(&self, duration: f64, mic: bool, system: bool, webcam: bool) -> Recording {
+        let keep = |ok: bool, i: usize| ok.then(|| FILES[i].to_string());
+        Recording {
+            video: FILES[0].into(), width: self.size.0, height: self.size.1, fps: self.o.fps as f32, duration, dpi_scale: self.dpi, source_name: self.name.clone(),
+            mic: keep(mic, 1), system_audio: keep(system, 2), webcam: keep(webcam, 3), ..Default::default()
+        }
     }
     pub fn pause(&self) { self.s.clock.pause(qpc()); }
     pub fn resume(&self) { self.s.clock.resume(qpc()); }
@@ -125,22 +139,23 @@ impl Recorder {
     /// Finalise media. Writes events.json when record_input. Returns paths relative to out_dir.
     pub fn stop(mut self) -> Result<(Recording, InputEvents)> {
         let (frames, mic, system, webcam, mut ev) = self.shutdown();
-        frames?;
+        if let Err(e) = frames {
+            // What was written up to the failure is as good as after a crash.
+            return match journal::recover(&self.o.out_dir) { Ok(Some(r)) => { log::warn!("recovered after: {e:#}"); Ok(r) } _ => Err(e) };
+        }
         let duration = frame_count(self.s.clock.clamped(i64::MAX / 4), self.o.fps) as f64 / self.o.fps as f64;
         ev.markers = self.s.markers.lock().unwrap_or_else(|e| e.into_inner()).clone();
-        if self.o.record_input { Project::save_events(&self.o.out_dir, &ev)?; }
-        let keep = |ok: bool, i: usize| ok.then(|| FILES[i].to_string());
-        Ok((Recording {
-            video: FILES[0].into(), width: self.size.0, height: self.size.1, fps: self.o.fps as f32, duration, dpi_scale: self.dpi, source_name: self.name.clone(),
-            mic: keep(mic, 1), system_audio: keep(system, 2), webcam: keep(webcam.is_some(), 3),
-            mic_offset: 0.0, system_offset: 0.0, webcam_offset: -webcam.unwrap_or(0.0), cursor_in_video: false,
-        }, ev))
+        if self.o.record_input { journal::save_events(&self.o.out_dir, &ev)?; }
+        let rec = Recording { webcam_offset: webcam.map_or(0.0, |t| -t), ..self.describe(duration, mic, system, webcam.is_some()) };
+        journal::save_state(&self.o.out_dir, &rec, true)?;
+        Ok((rec, ev))
     }
 
     /// Every wait here has a limit, so a broken driver cannot hang the app.
     fn shutdown(&mut self) -> (Result<u64>, bool, bool, Option<f64>, InputEvents) {
         self.s.clock.finish(qpc());
         self.s.stop.store(true, Ordering::SeqCst);
+        if let Some(j) = self.journal.take() { join_within(j, Duration::from_secs(2)); }
         let ev = self.input.take().map(InputRecorder::stop).unwrap_or_default();
         let s = self.s.clone();
         let webcam = self.webcam.take().and_then(|h| {

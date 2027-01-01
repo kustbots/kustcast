@@ -102,6 +102,7 @@ pub fn run(job: WebcamJob, ready: SyncSender<Result<()>>) -> Result<f64> {
         let (sample, q) = match read(&reader, stream) { Ok(Some(v)) => v, Ok(None) => continue, Err(e) => { if !s.stop.load(Ordering::SeqCst) { s.warn(&format!("Webcam stopped: {e:#}")); } break; } };
         let Some(t) = s.clock.at(q) else { continue };
         let t0 = *first.get_or_insert(t);
+        s.webcam_start.lock().unwrap_or_else(|e| e.into_inner()).get_or_insert(t0);
         let pts = ((t - t0) * SEC as f64) as i64;
         if pts <= last { continue; }
         last = pts;

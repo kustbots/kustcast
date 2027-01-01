@@ -46,7 +46,7 @@ impl Wav {
         self.frames += n;
         self.since_header += n;
         // A crash must leave a playable file.
-        if self.since_header > RATE as u64 * 2 { self.since_header = 0; self.header()?; self.f.flush()?; }
+        if self.since_header > RATE as u64 / 2 { self.since_header = 0; self.header()?; self.f.flush()?; }
         Ok(())
     }
     pub fn silence(&mut self, mut frames: u64) -> Result<()> {
@@ -63,6 +63,19 @@ impl Wav {
         self.f.get_ref().set_len(44 + frames * self.ch as u64 * 2)?;
         Ok(())
     }
+}
+
+/// Make an interrupted WAV exactly `secs` long, whatever its header says.
+pub fn repair(p: &Path, secs: f64) -> Result<()> {
+    let mut f = File::options().read(true).write(true).open(p)?;
+    let mut h = [0u8; 44];
+    std::io::Read::read_exact(&mut f, &mut h).context("nothing was recorded")?;
+    let ch = u16::from_le_bytes([h[22], h[23]]) as usize;
+    anyhow::ensure!(&h[..4] == b"RIFF" && (1..=2).contains(&ch), "not one of our files");
+    let frames = (f.metadata()?.len() - 44) / (ch as u64 * 2);
+    f.set_len(44 + frames * ch as u64 * 2)?;
+    f.seek(SeekFrom::End(0))?;
+    Wav { f: BufWriter::new(f), ch, frames, since_header: 0 }.finish((secs * RATE as f64).round() as u64)
 }
 
 /// What to do with a packet that should start at frame `expected` when `written` frames exist.
@@ -280,6 +293,22 @@ mod tests {
         drop(t);
         let _ = std::fs::remove_file(&p);
         assert!(err.abs() < 150, "{err}");
+    }
+    #[test]
+    fn repairs_a_cut_file() {
+        let p = tmp("cut");
+        let mut w = Wav::create(&p, 2).unwrap();
+        w.write(&[0.5; 9600]).unwrap();
+        w.f.flush().unwrap();
+        drop(w); // Header still says 0 frames.
+        let n = std::fs::metadata(&p).unwrap().len();
+        File::options().write(true).open(&p).unwrap().set_len(n - 3).unwrap();
+        repair(&p, 0.2).unwrap();
+        let s = samples(&p);
+        let b = std::fs::read(&p).unwrap();
+        let _ = std::fs::remove_file(&p);
+        assert_eq!((s.len(), u32::from_le_bytes(b[40..44].try_into().unwrap())), (19_200, 38_400));
+        assert!(s[9_500] > 16_000 && s[9_700] == 0);
     }
     #[test]
     fn placing() {

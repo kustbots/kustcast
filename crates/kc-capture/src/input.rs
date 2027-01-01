@@ -9,7 +9,7 @@ use anyhow::{anyhow, Result};
 use kc_core::*;
 use std::cell::RefCell;
 use std::collections::HashSet;
-use std::sync::atomic::Ordering;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{channel, sync_channel, Receiver, Sender, TryRecvError};
 use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
@@ -116,11 +116,26 @@ impl Moves {
         if let Some(h) = self.held.take() { self.out.push(h); }
         self.out.push(s);
     }
+    fn so_far(&self) -> Vec<CursorSample> { self.out.iter().copied().chain(self.held).collect() }
     pub fn finish(mut self) -> Vec<CursorSample> { if let Some(h) = self.held.take() { self.out.push(h); } self.out }
 }
 
-/// Pairs presses with releases.
+/// Lets the journal ask the input thread for a copy of everything so far.
 #[derive(Default)]
+pub struct Tap { want: AtomicBool, slot: Mutex<Option<InputEvents>>, rects: Arc<Mutex<Vec<FocusRect>>> }
+impl Tap {
+    pub fn ask(&self) -> Option<InputEvents> {
+        self.want.store(true, Ordering::SeqCst);
+        for _ in 0..20 {
+            std::thread::sleep(Duration::from_millis(5));
+            if let Some(mut e) = self.slot.lock().unwrap_or_else(|e| e.into_inner()).take() { e.focus = self.rects.lock().unwrap_or_else(|e| e.into_inner()).clone(); return Some(e); }
+        }
+        None
+    }
+}
+
+/// Pairs presses with releases.
+#[derive(Clone, Default)]
 struct Clicks { out: Vec<Click>, open: Vec<(MouseButton, usize)>, last: Option<(MouseButton, f64, i32, i32)> }
 impl Clicks {
     #[allow(clippy::too_many_arguments)]
@@ -140,7 +155,7 @@ impl Clicks {
 
 enum Ask { Click { t: f64, x: i32, y: i32, map: (Px, Fit) }, Caret { t: f64, map: (Px, Fit) } }
 
-pub struct InputRecorder { hook_thread: u32, hook: Option<JoinHandle<()>>, worker: Option<JoinHandle<InputEvents>>, focus: Option<JoinHandle<()>>, rects: Arc<Mutex<Vec<FocusRect>>> }
+pub struct InputRecorder { hook_thread: u32, hook: Option<JoinHandle<()>>, worker: Option<JoinHandle<InputEvents>>, focus: Option<JoinHandle<()>>, rects: Arc<Mutex<Vec<FocusRect>>>, pub tap: Arc<Tap> }
 impl InputRecorder {
     pub fn start(id: SourceId, area: Option<Rect>, out: (u32, u32), shared: Arc<Shared>) -> Result<Self> {
         let (raw_tx, raw_rx) = channel();
@@ -168,13 +183,15 @@ impl InputRecorder {
         let (ask_tx, ask_rx) = channel();
         let r = rects.clone();
         let focus = std::thread::Builder::new().name("kc-focus".into()).spawn(move || focus_worker(ask_rx, r)).ok();
+        let tap = Arc::new(Tap { rects: rects.clone(), ..Default::default() });
+        let t = tap.clone();
         let worker = std::thread::Builder::new().name("kc-input".into()).spawn(move || {
             let _dpi = win::DpiScope::new();
             let mut map = Mapper { id, area, out, last: None };
             map.refresh();
-            process(raw_rx, ask_tx, map, &shared)
+            process(raw_rx, ask_tx, map, &shared, &t)
         })?;
-        Ok(Self { hook_thread, hook: Some(hook), worker: Some(worker), focus, rects })
+        Ok(Self { hook_thread, hook: Some(hook), worker: Some(worker), focus, rects, tap })
     }
     /// The clock must be finished or `shared.stop` set first.
     pub fn stop(mut self) -> InputEvents {
@@ -195,7 +212,7 @@ impl InputRecorder {
 }
 impl Drop for InputRecorder { fn drop(&mut self) { self.unhook(); } }
 
-fn process(rx: Receiver<Raw>, ask: Sender<Ask>, mut map: Mapper, s: &Shared) -> InputEvents {
+fn process(rx: Receiver<Raw>, ask: Sender<Ask>, mut map: Mapper, s: &Shared, tap: &Tap) -> InputEvents {
     let (timer, shapes) = (win::Timer::new(), Shapes::load());
     let (mut moves, mut clicks, mut ev) = (Moves::default(), Clicks::default(), InputEvents::default());
     let mut down: HashSet<u32> = HashSet::new();
@@ -242,6 +259,10 @@ fn process(rx: Receiver<Raw>, ask: Sender<Ask>, mut map: Mapper, s: &Shared) -> 
             }
         };
         if ended || stopping { break; }
+        if tap.want.swap(false, Ordering::SeqCst) {
+            let e = InputEvents { moves: moves.so_far(), clicks: clicks.clone().finish(s.clock.clamped(qpc())), ..ev.clone() };
+            *tap.slot.lock().unwrap_or_else(|e| e.into_inner()) = Some(e);
+        }
         next = (next + SEC / 120).max(qpc() - SEC / 120);
         timer.sleep(next - qpc());
     }
