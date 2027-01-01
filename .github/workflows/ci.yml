@@ -1,0 +1,30 @@
+name: CI
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: cargo-${{ runner.os }}-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}
+      # kc-capture and kc-render tests need a desktop session, a GPU and ffmpeg, so they run locally only.
+      - run: cargo test --locked -p kc-core -p kc-studio -p kc-cli
+      - run: cargo build --locked --release -p kc-app -p kc-cli
+      - uses: actions/upload-artifact@v4
+        with:
+          name: kustcast-windows-x64
+          path: |
+            target/release/kustcast.exe
+            target/release/kustcast-cli.exe
+            LICENSE
