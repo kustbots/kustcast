@@ -1,7 +1,31 @@
 //! Screen, audio, webcam and input capture for Windows.
+//!
+//! Every stream is stamped with QPC time and placed on one recording clock (`clock`), which starts only
+//! once all devices are running and has pauses cut out. That is what keeps tracks in step.
 use anyhow::{bail, Result};
-use kc_core::{InputEvents, Rect, Recording};
+use kc_core::{Rect, Recording};
 use std::path::{Path, PathBuf};
+
+mod audio;
+mod clock;
+mod geometry;
+mod gfx;
+mod import;
+mod input;
+mod keys;
+mod live;
+mod mf;
+mod nudge;
+mod recorder;
+mod sources;
+mod video;
+mod webcam;
+mod win;
+
+pub use clock::RecClock;
+pub use live::LiveView;
+pub use recorder::Recorder;
+pub(crate) use recorder::{join_within, Shared};
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum SourceId { Monitor(isize), Window(isize) } // HMONITOR / HWND
@@ -19,8 +43,10 @@ pub struct RecordOptions {
     /// Normalised sub-area of a monitor.
     pub area: Option<Rect>,
     pub fps: u32,
+    /// Device id from `list_mics`, or "default".
     pub mic: Option<String>,
     pub system_audio: bool,
+    /// Device id from `list_webcams`, or "default".
     pub webcam: Option<String>,
     pub out_dir: PathBuf,
     /// False for studio runs, where kc-studio supplies events itself.
@@ -29,39 +55,24 @@ pub struct RecordOptions {
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Stats { pub elapsed: f64, pub frames: u64, pub dropped: u64, pub mic_level: f32, pub system_level: f32 }
 
-pub fn list_sources() -> Result<Vec<Source>> { Ok(vec![]) }
-pub fn thumbnail(_id: &SourceId, _max_width: u32) -> Result<Image> { bail!("not implemented") }
-pub fn list_mics() -> Result<Vec<Device>> { Ok(vec![]) }
-pub fn list_webcams() -> Result<Vec<Device>> { Ok(vec![]) }
+/// Displays first (primary first), then windows from front to back. Minimised windows are included;
+/// recording one restores it.
+pub fn list_sources() -> Result<Vec<Source>> { sources::list() }
+pub fn thumbnail(id: &SourceId, max_width: u32) -> Result<Image> { sources::thumbnail(id, max_width) }
+pub fn list_mics() -> Result<Vec<Device>> { audio::list_mics() }
+pub fn list_webcams() -> Result<Vec<Device>> { webcam::list() }
 
-/// A running recording. All calls are non-blocking except `stop`.
-pub struct Recorder { _p: () }
-impl Recorder {
-    pub fn start(_o: RecordOptions) -> Result<Self> { bail!("not implemented") }
-    pub fn pause(&self) {}
-    pub fn resume(&self) {}
-    pub fn is_paused(&self) -> bool { false }
-    /// "Zoom here" marker at the current time.
-    pub fn mark(&self) {}
-    pub fn stats(&self) -> Stats { Stats::default() }
-    /// Instant of source time 0; events made elsewhere use it as their clock.
-    pub fn clock(&self) -> RecClock { RecClock { start: std::time::Instant::now() } }
-    /// Set when capture died on its own (window closed, device lost). Data so far is still finalised by `stop`.
-    pub fn failure(&self) -> Option<String> { None }
-    /// Finalise media. Writes events.json when record_input. Returns paths relative to out_dir.
-    pub fn stop(self) -> Result<(Recording, InputEvents)> { bail!("not implemented") }
-}
-#[derive(Clone, Copy, Debug)]
-pub struct RecClock { pub start: std::time::Instant }
-
-/// Live frames of one source, for the studio mirror view.
-pub struct LiveView { _p: () }
-impl LiveView {
-    pub fn open(_id: &SourceId, _fps: u32) -> Result<Self> { bail!("not implemented") }
-    /// Newest frame since the last call.
-    pub fn latest(&mut self) -> Option<Image> { None }
-}
 /// Keep one of our own windows out of every capture.
-pub fn exclude_from_capture(_hwnd: isize, _exclude: bool) -> Result<()> { Ok(()) }
+pub fn exclude_from_capture(hwnd: isize, exclude: bool) -> Result<()> {
+    use windows::Win32::UI::WindowsAndMessaging::*;
+    let h = win::hwnd(hwnd);
+    if win::window_pid(h) != std::process::id() { bail!("Only our own windows can be hidden from capture"); }
+    unsafe {
+        if !exclude { SetWindowDisplayAffinity(h, WDA_NONE)?; }
+        // Before Windows 10 2004 the best available is showing it as a black box.
+        else if SetWindowDisplayAffinity(h, WDA_EXCLUDEFROMCAPTURE).is_err() { SetWindowDisplayAffinity(h, WDA_MONITOR)?; }
+    }
+    Ok(())
+}
 /// Import an existing video as a project folder (probes it, cursor_in_video = true).
-pub fn import_video(_file: &Path, _out_dir: &Path) -> Result<Recording> { bail!("not implemented") }
+pub fn import_video(file: &Path, out_dir: &Path) -> Result<Recording> { import::import(file, out_dir) }
