@@ -1,5 +1,5 @@
 //! Cursor and camera tracks. Both are computed once, from the whole recording, then sampled at any time.
-use crate::{events::*, project::*, scene::Camera};
+use crate::{autozoom::{self, Activity, Kind}, events::*, project::*, scene::Camera};
 
 pub(crate) fn smoothstep(u: f64) -> f64 { let u = u.clamp(0.0, 1.0); u * u * (3.0 - 2.0 * u) }
 fn smootherstep(u: f64) -> f64 { let u = u.clamp(0.0, 1.0); u * u * u * (u * (u * 6.0 - 15.0) + 10.0) }
@@ -37,6 +37,11 @@ impl Timeline {
         if t >= self.end { return self.fallback; }
         self.seg(t).map_or(self.fallback, |s| (s.clip, (s.src + (t.max(s.t0) - s.t0) * s.speed).min(s.src_end)))
     }
+}
+
+impl Timeline {
+    /// First output time showing `src`, if it was not cut.
+    fn output(&self, src: f64) -> Option<f64> { self.segs.iter().find(|s| src >= s.src && src <= s.src_end).map(|s| s.t0 + (src - s.src) / s.speed) }
 }
 
 /// Time ranges that may overlap, searchable by time.
@@ -295,16 +300,92 @@ pub(crate) struct CameraTrack { shots: Vec<Shot>, ticks: Vec<Rig>, crop: Rect }
 /// Slides `c` the least distance that puts `p` within `r` of it.
 fn roam(c: f64, p: f64, r: f64) -> f64 { c.clamp(p - r, p + r) }
 
+/// A framing that suits one or more successive targets, so the camera can rest between them.
+#[derive(Clone, Debug)]
+struct Framing {
+    /// Source time of the first target; the camera should be there by then.
+    due: f64,
+    /// Source time before which the previous target still deserves the picture.
+    free: f64,
+    center: (f64, f64),
+    targets: Vec<Area>,
+    /// When the keyboard is in charge and the pointer does not count.
+    typing: Vec<(f64, f64)>,
+}
+/// x0, y0, x1, y1 as fractions of the crop.
+type Area = [f64; 4];
+
+/// True when `r` sits well inside a view at `c` with scale `s`: centred in its middle half, with margin all
+/// round. At the edge of the video the view cannot go further, which is as good as it gets.
+fn comfortable(c: (f64, f64), s: f64, r: &Area) -> bool {
+    let h = 0.5 / s;
+    [(c.0, r[0], r[2]), (c.1, r[1], r[3])].into_iter().all(|(c, lo, hi)| {
+        let (at_start, at_end, off) = (c <= h + 1e-6, c >= 1.0 - h - 1e-6, (lo + hi) / 2.0 - c);
+        (off >= -0.5 * h - 1e-9 || at_start) && (off <= 0.5 * h + 1e-9 || at_end) && (lo >= c - 0.85 * h - 1e-9 || at_start) && (hi <= c + 0.85 * h + 1e-9 || at_end)
+    })
+}
+fn inside(c: (f64, f64), s: f64) -> (f64, f64) { let h = 0.5 / s.max(1.0); (c.0.clamp(h, 1.0 - h), c.1.clamp(h, 1.0 - h)) }
+
+/// The part of a target worth framing. Something too wide for the view is cut down to where the action is.
+fn area(a: &Activity, s: f64, crop: Rect) -> Area {
+    let axis = |p: f32, lo: f32, len: f32, c0: f32, c: f32| {
+        let n = |v: f32| (((v - c0) / c) as f64).clamp(0.0, 1.0);
+        let (p, lo, hi, max) = (n(p), n(lo), n(lo + len), 0.7 / s);
+        if hi - lo <= max { return (lo, hi); }
+        // Text starts at the left (or top); a click says for itself where to look.
+        let from = if a.kind == Kind::Click { (p - max / 2.0).clamp(lo, hi - max) } else { lo };
+        (from, from + max)
+    };
+    let r = a.rect.unwrap_or(Rect { x: a.x, y: a.y, w: 0.0, h: 0.0 });
+    let (x, y) = (axis(a.x, r.x, r.w, crop.x, crop.w), axis(a.y, r.y, r.h, crop.y, crop.h));
+    [x.0, y.0, x.1, y.1]
+}
+
+/// Groups what happens from `start` to `end` into as few framings as show everything comfortably.
+fn framings(targets: &[Activity], start: f64, end: f64, s: f64, crop: Rect) -> Vec<Framing> {
+    let mut out: Vec<Framing> = Vec::new();
+    let mut done = f64::NEG_INFINITY;
+    for a in targets.iter().filter(|a| a.start < end && (a.start >= start || a.end > start)) {
+        let r = area(a, s, crop);
+        if let Some(f) = out.last_mut() {
+            let all = f.targets.iter().fold(r, |u, t| [u[0].min(t[0]), u[1].min(t[1]), u[2].max(t[2]), u[3].max(t[3])]);
+            let c = inside(((all[0] + all[2]) / 2.0, (all[1] + all[3]) / 2.0), s);
+            if comfortable(c, s, &r) && f.targets.iter().all(|t| comfortable(c, s, t)) {
+                f.center = c;
+                f.targets.push(r);
+                if a.kind == Kind::Typing { f.typing.push((a.start, a.end)); }
+                done = done.max(a.end);
+                continue;
+            }
+        }
+        let due = a.start.max(start);
+        let free = if due > done { done + (0.5 * (due - done)).min(0.35) } else { due - 0.25 };
+        out.push(Framing { due, free, center: inside(((r[0] + r[2]) / 2.0, (r[1] + r[3]) / 2.0), s), targets: vec![r], typing: if a.kind == Kind::Typing { vec![(a.start, a.end)] } else { vec![] } });
+        done = done.max(a.end);
+    }
+    out
+}
+
 struct Director<'a> {
-    tl: &'a Timeline, cur: &'a CursorTrack, set: &'a ZoomSettings, zooms: &'a [Zoom], ranges: Ranges, clicks: Vec<(f64, f64, f64)>, crop: Rect,
+    tl: &'a Timeline, cur: &'a CursorTrack, set: &'a ZoomSettings, zooms: &'a [Zoom], ranges: Ranges, crop: Rect,
+    /// Framings of each zoom that follows the action.
+    plan: &'a [Vec<Framing>],
+    /// Index into the current zoom's plan; None while nothing planned is near and the camera follows the pointer.
+    framing: Option<usize>,
+    /// Where the plan wants the view.
+    base: (f64, f64),
+    /// Where the pointer was when the framing came due. Until it leaves there it has no say.
+    parked: (f64, f64),
     w: f64, lag: f64, tau: f64,
+    /// Output seconds a move needs to arrive.
+    travel: f64,
     rig: Rig,
     zoom: Option<usize>,
     want: (f64, f64),
     soft: (f64, f64),
     /// Where `u,v` are heading.
     goal: (f64, f64),
-    /// Source time until which `want` stays put, because it already anticipates a click.
+    /// Source time until which `want` stays put, because it already anticipates what is coming.
     hold: f64,
 }
 impl Director<'_> {
@@ -315,27 +396,41 @@ impl Director<'_> {
     fn place(&self, c: f64, s: f64) -> f64 { let h = 0.5 / s; if s < 1.0 + 1e-6 { 0.5 } else { ((c - h) / (1.0 - 2.0 * h)).clamp(0.0, 1.0) } }
     fn dead(&self, s: f64) -> f64 { self.set.dead_zone.clamp(0.0, 0.95) as f64 * 0.5 / s }
 
-    /// Chooses what a zoom looks at when it begins.
-    fn aim(&mut self, z: usize, src: f64, speed: f64, chained: bool) {
-        let s = self.scale(z);
-        match self.zooms[z].focus {
-            ZoomFocus::Fixed { x, y } => { self.want = self.norm(x as f64, y as f64); self.soft = self.want; }
-            ZoomFocus::FollowCursor => {
-                let end = self.zooms[z].end.min(src + 1.2);
-                let k = self.clicks.partition_point(|c| c.0 < src);
-                let (t, p) = match self.clicks.get(k).filter(|c| c.0 <= end) {
-                    Some(c) => (c.0, self.norm(c.1, c.2)),
-                    None => { let t = (src + 0.75 * self.set.transition.clamp(0.0, 3.0) * speed).min(end); (t, self.cursor(t)) }
-                };
-                self.hold = t;
-                let d = self.dead(s);
-                if !(chained && (p.0 - self.want.0).abs() <= d && (p.1 - self.want.1).abs() <= d) { self.want = p; self.soft = p; }
-            }
+    /// Chooses what a zoom looks at when it begins. `t` is output time, `src` the same in source time.
+    fn aim(&mut self, z: usize, t: f64, src: f64, chained: bool) {
+        self.framing = None;
+        let Some(seg) = self.tl.seg(t).copied() else { return };
+        if let ZoomFocus::Fixed { x, y } = self.zooms[z].focus { self.want = self.norm(x as f64, y as f64); self.soft = self.want; return; }
+        if self.plan[z].first().is_some_and(|f| f.due <= src + 1.2) { self.frame(z, 0, !chained); } else {
+            let at = (src + 0.75 * self.set.transition.clamp(0.0, 3.0) * seg.speed).min(self.zooms[z].end.max(src));
+            let (p, d) = (self.cursor(at), self.dead(self.scale(z)));
+            self.hold = at;
+            if !(chained && (p.0 - self.want.0).abs() <= d && (p.1 - self.want.1).abs() <= d) { self.want = p; self.soft = p; }
+        }
+        self.advance(z, t, src);
+    }
+    /// Moves on to framing `k`, unless the picture already suits it.
+    fn frame(&mut self, z: usize, k: usize, fresh: bool) {
+        let (s, f) = (self.scale(z), &self.plan[z][k]);
+        let now = inside(self.want, s);
+        self.base = if !fresh && f.targets.iter().all(|r| comfortable(now, s, r)) { now } else { f.center };
+        self.want = self.base;
+        self.soft = self.base;
+        self.hold = f.due;
+        self.parked = self.cursor(f.due);
+        self.framing = Some(k);
+    }
+    fn advance(&mut self, z: usize, t: f64, src: f64) {
+        let Some(seg) = self.tl.seg(t) else { return };
+        let soon = self.tl.source((t + self.travel).min(seg.run1 - 1e-9)).1;
+        loop {
+            let k = self.framing.map_or(0, |k| k + 1);
+            match self.plan[z].get(k) { Some(f) if soon >= f.due && src >= f.free => self.frame(z, k, false), _ => return }
         }
     }
     /// Starts a shot at output time `t`.
     fn cut(&mut self, t: f64, prev: Option<f64>, source_jump: bool) {
-        let Some(seg) = self.tl.seg(t).copied() else { return };
+        if self.tl.segs.is_empty() { return; }
         let src = self.tl.source(t).1;
         let now = self.active(src);
         for s in [&mut self.rig.zoom, &mut self.rig.u, &mut self.rig.v] { s.v = 0.0; }
@@ -347,9 +442,9 @@ impl Director<'_> {
         let Some(z) = now else { self.rig.zoom = Spring::at(0.0); return };
         let s = self.scale(z);
         self.hold = src;
-        self.aim(z, src, seg.speed, false);
+        self.aim(z, t, src, false);
         let settled = instant || src - self.zooms[z].start >= 0.5 * self.set.transition;
-        if settled && self.zooms[z].focus == ZoomFocus::FollowCursor { self.want = self.cursor(src); self.soft = self.want; self.hold = src; }
+        if settled && self.framing.is_none() && self.zooms[z].focus == ZoomFocus::FollowCursor { self.want = self.cursor(src); self.soft = self.want; self.hold = src; }
         self.goal = (self.place(self.want.0, s), self.place(self.want.1, s));
         self.rig = Rig { zoom: Spring::at(if settled { s.ln() } else { 0.0 }), u: Spring::at(self.goal.0), v: Spring::at(self.goal.1) };
     }
@@ -362,7 +457,7 @@ impl Director<'_> {
         if now != self.zoom {
             if let Some(z) = now {
                 let chained = self.zoom.is_some();
-                self.aim(z, src, seg.speed, chained);
+                self.aim(z, t, src, chained);
                 if self.rig.zoom.p < 1e-4 {
                     let s = self.scale(z);
                     self.rig.u = Spring::at(self.place(self.want.0, s));
@@ -375,12 +470,19 @@ impl Director<'_> {
         if let Some(z) = now {
             let s = self.scale(z);
             target = s.ln();
-            if self.zooms[z].focus == ZoomFocus::FollowCursor && !self.cur.is_empty() {
+            if self.zooms[z].focus == ZoomFocus::FollowCursor {
+                self.advance(z, t, src);
                 // The path is known in advance, so look ahead by as much as the spring lags behind.
                 let ahead = self.tl.source((t + self.lag).min(seg.run1 - 1e-9)).1;
-                if ahead >= self.hold {
-                    let (p, d) = (self.cursor(ahead), self.dead(s));
-                    self.want = (roam(self.want.0, p.0, d), roam(self.want.1, p.1, d));
+                if ahead >= self.hold && !self.cur.is_empty() {
+                    let p = self.cursor(ahead);
+                    self.want = if let Some(k) = self.framing {
+                        // The framing stands. Only a pointer about to leave the picture pulls it along.
+                        let d = (self.set.dead_zone as f64 + 0.5).clamp(0.5, 0.9) * 0.5 / s;
+                        let typing = self.plan[z][k].typing.iter().any(|b| ahead >= b.0 && src <= b.1);
+                        let say = if typing { 0.0 } else { smoothstep(((p.0 - self.parked.0).hypot(p.1 - self.parked.1) - 0.02) / 0.1) };
+                        (self.base.0 + (roam(self.base.0, p.0, d) - self.base.0) * say, self.base.1 + (roam(self.base.1, p.1, d) - self.base.1) * say)
+                    } else { let d = self.dead(s); (roam(self.want.0, p.0, d), roam(self.want.1, p.1, d)) };
                 }
             }
             let k = if self.tau > 1e-3 { 1.0 - (-TICK / self.tau).exp() } else { 1.0 };
@@ -403,7 +505,21 @@ impl CameraTrack {
         let crop = sane_crop(p.frame.crop);
         let mut track = CameraTrack { shots: vec![], ticks: Vec::with_capacity((tl.end / TICK) as usize + tl.segs.len() * 2), crop };
         if tl.segs.is_empty() { return track; }
-        let ranges = Ranges::new(p.zooms.iter().enumerate().filter(|(_, z)| z.enabled).map(|(i, z)| (z.start, z.end, i)));
+        // A gap too short to zoom out and back in becomes a pan. Measured in output time, so speed counts.
+        let mut ends: Vec<f64> = p.zooms.iter().map(|z| z.end).collect();
+        let mut order: Vec<usize> = (0..p.zooms.len()).filter(|&i| p.zooms[i].enabled && p.zooms[i].end > p.zooms[i].start).collect();
+        order.sort_by(|&a, &b| p.zooms[a].start.total_cmp(&p.zooms[b].start));
+        for w in order.windows(2) {
+            let (a, b) = (&p.zooms[w[0]], &p.zooms[w[1]]);
+            if b.start <= a.end || a.instant || b.instant { continue; }
+            if let (Some(x), Some(y)) = (tl.output(a.end), tl.output(b.start)) { if y >= x && y - x < p.zoom.transition { ends[w[0]] = b.start; } }
+        }
+        let ranges = Ranges::new(order.iter().map(|&i| (p.zooms[i].start, ends[i], i)));
+        let targets = autozoom::targets(ev, p.recording.duration);
+        let plan: Vec<Vec<Framing>> = p.zooms.iter().zip(&ends).map(|(z, &end)| {
+            if !z.enabled || z.focus != ZoomFocus::FollowCursor { return vec![]; }
+            framings(&targets, z.start, end, (z.scale as f64).clamp(1.0, 20.0), crop)
+        }).collect();
 
         // A new shot begins wherever the picture jumps: source-time cuts and instant zooms.
         let mut breaks: Vec<(f64, bool)> = tl.segs.iter().filter(|s| s.t0 == s.run0).map(|s| (s.t0, true)).collect();
@@ -415,12 +531,10 @@ impl CameraTrack {
         breaks.sort_by(|a, b| a.0.total_cmp(&b.0).then(b.1.cmp(&a.1)));
         breaks.dedup_by(|b, a| b.0 - a.0 < 1e-6);
 
-        let mut clicks: Vec<(f64, f64, f64)> = ev.clicks.iter().filter(|c| c.t.is_finite() && (0.0..=1.0).contains(&c.x) && (0.0..=1.0).contains(&c.y)).map(|c| (c.t, c.x as f64, c.y as f64)).collect();
-        clicks.sort_by(|a, b| a.0.total_cmp(&b.0));
         // 6.6 time constants: 99% there after `transition` seconds.
         let w = 6.6 / p.zoom.transition.clamp(0.05, 10.0);
         let tau = (1.0 - p.zoom.follow.clamp(0.0, 1.0) as f64) * 0.5;
-        let mut d = Director { tl, cur, set: &p.zoom, zooms: &p.zooms, ranges, clicks, crop, w, lag: (2.0 / w + tau).min(0.6), tau, rig: Rig { u: Spring::at(0.5), v: Spring::at(0.5), ..Default::default() }, zoom: None, want: (0.5, 0.5), soft: (0.5, 0.5), goal: (0.5, 0.5), hold: 0.0 };
+        let mut d = Director { tl, cur, set: &p.zoom, zooms: &p.zooms, ranges, crop, plan: &plan, framing: None, base: (0.5, 0.5), parked: (0.5, 0.5), travel: 5.5 / w, w, lag: (2.0 / w + tau).min(0.6), tau, rig: Rig { u: Spring::at(0.5), v: Spring::at(0.5), ..Default::default() }, zoom: None, want: (0.5, 0.5), soft: (0.5, 0.5), goal: (0.5, 0.5), hold: 0.0 };
         for (i, &(t0, jump)) in breaks.iter().enumerate() {
             let t1 = breaks.get(i + 1).map_or(tl.end, |b| b.0);
             d.cut(t0, (i > 0).then(|| tl.source(t0 - 1e-9).1), jump);

@@ -7,12 +7,16 @@ const STOP_CLICK_GUARD: f64 = 0.3;
 const TYPING_GAP: f64 = 1.5;
 /// Zooms weaker than this look like a mistake, so they are dropped.
 const MIN_USEFUL_SCALE: f32 = 1.25;
+/// Full view to finish on, when there is room for it.
+const CLOSING: f64 = 0.5;
+/// The result of a click stays framed at least this long.
+const SEE_RESULT: f64 = 0.6;
 
 /// Something worth looking at.
 #[derive(Clone, Copy, Debug)]
-struct Activity { start: f64, end: f64, x: f32, y: f32, rect: Option<Rect>, kind: Kind }
+pub(crate) struct Activity { pub start: f64, pub end: f64, pub x: f32, pub y: f32, pub rect: Option<Rect>, pub kind: Kind }
 #[derive(Clone, Copy, Debug, PartialEq)]
-enum Kind { Click, Typing, Marker }
+pub(crate) enum Kind { Click, Typing, Marker, Focus }
 
 #[derive(Clone, Debug)]
 struct Cluster {
@@ -51,9 +55,10 @@ fn usable(r: &Rect) -> bool { r.w > 0.0 && r.h > 0.0 && r.w * r.h < 0.4 && r.x.i
 pub fn suggest(ev: &InputEvents, s: &ZoomSettings, duration: f64) -> Vec<Zoom> {
     if !duration.is_finite() || duration <= 0.0 || s.scale < 1.05 { return vec![]; }
     let clusters = cluster(&activities(ev, s, duration), s);
-    // Below this gap, zooming out and straight back in is more distracting than panning.
-    let chain_gap = (s.transition * 1.5).max(0.8);
+    // Below this gap there is no time to zoom out, rest and zoom in again, so the camera pans instead.
+    let chain_gap = s.transition * 2.0 + 0.3;
     let mut out: Vec<Zoom> = Vec::new();
+    let mut seen = 0.0; // when the previous zoom's own activity ended
     for c in clusters {
         let spread = (c.x1 - c.x0).max(c.y1 - c.y0);
         // An element too big for the chosen scale softens the zoom, but never cancels it.
@@ -63,11 +68,16 @@ pub fn suggest(ev: &InputEvents, s: &ZoomSettings, duration: f64) -> Vec<Zoom> {
             if !c.marker { continue; }
             scale = MIN_USEFUL_SCALE.min(s.scale);
         }
-        let start = (c.start - s.lead.max(0.0)).max(0.0);
-        let end = (c.end + s.hold.max(0.0)).min(duration);
+        let mut start = (c.start - s.lead.max(0.0)).max(0.0);
+        let end = closing(c.end, s, duration);
         if let Some(prev) = out.last_mut() {
-            if start - prev.end < chain_gap { prev.end = start; }
+            if start - prev.end < chain_gap {
+                // A pan crosses more ground than a zoom, so it sets off earlier once the last result was seen.
+                start = (start - 0.4 * s.transition).max((seen + SEE_RESULT).min(start)).max(prev.start);
+                prev.end = start;
+            }
         }
+        seen = c.end;
         out.retain(|z| z.end - z.start > 0.05);
         if end - start < 0.2 { continue; }
         let focus = match c.rect {
@@ -78,6 +88,29 @@ pub fn suggest(ev: &InputEvents, s: &ZoomSettings, duration: f64) -> Vec<Zoom> {
         out.push(Zoom { id: 0, start, end, scale, focus, auto: true, enabled: true, instant: false });
     }
     out
+}
+
+/// When a zoom whose activity ends at `last` should let go. Near the end of the recording the hold is
+/// cut short so that the video closes on the full view; without room for that it simply stays zoomed.
+fn closing(last: f64, s: &ZoomSettings, duration: f64) -> f64 {
+    let end = last + s.hold.max(0.0);
+    let out = s.transition.max(0.0);
+    if end + out + CLOSING <= duration { return end; }
+    let end = end.min(duration - out - CLOSING).max(last + SEE_RESULT.min(s.hold.max(0.0)));
+    if end + out <= duration { end } else { duration }
+}
+
+/// What the camera should frame while zoomed: clicks, typing, markers, and focus that moved by itself.
+pub(crate) fn targets(ev: &InputEvents, duration: f64) -> Vec<Activity> {
+    let all = ZoomSettings { zoom_on_typing: true, ..Default::default() };
+    let mut v = activities(ev, &all, if duration > 0.0 { duration } else { f64::MAX });
+    let n = v.len();
+    for f in ev.focus.iter().filter(|f| f.t.is_finite() && f.t >= 0.0 && usable(&f.rect)) {
+        if v[..n].iter().any(|a| f.t >= a.start - 0.6 && f.t <= a.end + 0.6) { continue; }
+        v.push(Activity { start: f.t, end: f.t, x: f.rect.x + f.rect.w / 2.0, y: f.rect.y + f.rect.h / 2.0, rect: Some(f.rect), kind: Kind::Focus });
+    }
+    v.sort_by(|a, b| a.start.total_cmp(&b.start));
+    v
 }
 
 fn activities(ev: &InputEvents, s: &ZoomSettings, duration: f64) -> Vec<Activity> {
@@ -106,11 +139,17 @@ fn activities(ev: &InputEvents, s: &ZoomSettings, duration: f64) -> Vec<Activity
     if s.zoom_on_typing {
         let mut times: Vec<f64> = ev.keys.iter().filter(|k| k.text_entry && k.t >= 0.0 && k.t < duration).map(|k| k.t).collect();
         times.sort_by(f64::total_cmp);
-        for burst in times.chunk_by(|a, b| b - a <= TYPING_GAP) {
+        let mut click_times: Vec<f64> = ev.clicks.iter().map(|c| c.t).filter(|t| t.is_finite()).collect();
+        click_times.sort_by(f64::total_cmp);
+        let clicks_before = |t: f64| click_times.partition_point(|c| *c <= t);
+        let field = |t: f64| focus[..focus.partition_point(|f| f.t <= t + 0.05)].last().map(|f| (f.rect.x + f.rect.w / 2.0, f.rect.y + f.rect.h / 2.0));
+        // Going on in another field is a new burst, however quickly it follows.
+        let moved = |a: f64, b: f64| match (field(a), field(b)) { (Some(p), Some(q)) => (p.0 - q.0).abs() > 0.08 || (p.1 - q.1).abs() > 0.08, _ => false };
+        for burst in times.chunk_by(|&a, &b| b - a <= TYPING_GAP && clicks_before(a) == clicks_before(b) && !moved(a, b)) {
             let (start, end) = (burst[0], burst[burst.len() - 1]);
             // A stray key or two is not typing.
             if burst.len() < 3 { continue; }
-            let i = focus.partition_point(|f| f.t <= end + 0.3);
+            let i = focus.partition_point(|f| f.t <= end + 0.05);
             let rect = focus[..i].last().filter(|f| f.t >= start - 4.0).map(|f| f.rect);
             let Some((x, y)) = rect.map(|r| ((r.x + r.w / 2.0).clamp(0.0, 1.0), (r.y + r.h / 2.0).clamp(0.0, 1.0))).or_else(|| place_at(start)) else { continue };
             acts.push(Activity { start, end, x, y, rect, kind: Kind::Typing });

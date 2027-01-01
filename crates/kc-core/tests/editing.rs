@@ -19,7 +19,7 @@ fn autozoom_timing_and_merging() {
     assert!((z[0].start - (5.0 - s.lead)).abs() < 1e-9 && (z[0].end - (6.59 + s.hold)).abs() < 1e-9);
     // Near in time but far apart: two shots, chained with no gap.
     let z = suggest(&with(vec![click(5.0, 0.1, 0.1), click(7.0, 0.9, 0.9)]), &s, 30.0);
-    assert!(z.len() == 2 && z[0].end == z[1].start && z[1].start == 7.0 - s.lead);
+    assert!(z.len() == 2 && z[0].end == z[1].start && z[1].start < 7.0 - s.lead && z[1].start >= 5.09 + 0.6);
     // Far apart in time: the camera comes back out.
     let z = suggest(&with(vec![click(5.0, 0.5, 0.5), click(20.0, 0.5, 0.5)]), &s, 30.0);
     assert!(z.len() == 2 && z[0].end < 8.0);
