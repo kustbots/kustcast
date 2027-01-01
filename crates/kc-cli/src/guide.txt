@@ -1,0 +1,50 @@
+DEMO SCRIPTS
+
+A script is a JSON file. It says what to open and what to do in it. Kustcast opens its own
+private copy off-screen, acts it out with natural mouse movement, and records it. Clicks and
+typing are zoomed in on automatically.
+
+  {
+    "name": "Add a task",
+    "url": "tasks.html",
+    "width": 1280, "height": 720,
+    "steps": [
+      { "do": "say", "text": "Plan your week in seconds", "seconds": 2.5 },
+      { "do": "click", "on": "New task" },
+      { "do": "type", "text": "Book the photographer", "into": { "selector": "#title" } },
+      { "do": "click", "on": "High" },
+      { "do": "click", "on": "Add task" },
+      { "do": "wait_for", "target": "Task added" },
+      { "do": "zoom", "on": "Book the photographer", "scale": 2, "seconds": 2 }
+    ]
+  }
+
+SETTINGS
+  url            website, localhost address or HTML file (relative to the script)
+  app, args      a program instead of a website: path, or a name on PATH
+  width, height  page or window size, default 1280 x 720 (recorded at 2x when it fits)
+  name           project title
+
+STEPS
+  goto      url                      open another address and wait for it
+  move      to                       move the cursor there
+  click     on  [right] [double]
+  drag      from, to
+  type      text  [into] [cps]       clicks `into` first; cps = characters per second (14)
+  keys      keys                     pressed together: ["Ctrl","S"], ["Enter"]
+  scroll    dy  [on]                 wheel notches, positive is down
+  wait      seconds
+  wait_for  target  [timeout]        until it is on screen (15 s)
+  say       text, seconds            caption from now on; later steps run meanwhile
+  zoom      on, scale, seconds       only needed to show something without clicking it
+
+TARGETS (on, to, from, into, target)
+  "New task"                         visible text or accessible name
+  { "selector": "#title" }           CSS selector; for programs, the automation id
+  { "x": 0.5, "y": 0.5 }             a point, 0 to 1 from the top left
+  { "text": "Map", "x": 0.9, "y": 0.1 }   a point inside an element
+
+Steps wait up to 8 seconds for their target and scroll to it if needed. If it is not found the
+run stops and names the step and the closest matches. To see what a page offers:
+
+  kustcast-cli elements tasks.html

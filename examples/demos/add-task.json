@@ -1,0 +1,16 @@
+{
+  "name": "Add a task",
+  "url": "tasks.html",
+  "width": 1280,
+  "height": 720,
+  "steps": [
+    { "do": "say", "text": "Add a task in seconds", "seconds": 2.2 },
+    { "do": "click", "on": "New task" },
+    { "do": "type", "text": "Book the photographer", "into": { "selector": "#title" } },
+    { "do": "click", "on": "High" },
+    { "do": "click", "on": "Add task" },
+    { "do": "wait_for", "target": "Task added" },
+    { "do": "say", "text": "Tick it off when it is done", "seconds": 2.5 },
+    { "do": "click", "on": "Complete Book the photographer" }
+  ]
+}

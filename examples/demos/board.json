@@ -1,0 +1,19 @@
+{
+  "name": "Work on a board",
+  "url": "tasks.html",
+  "width": 1280,
+  "height": 720,
+  "steps": [
+    { "do": "scroll", "on": "Invite the beta group", "dy": 4 },
+    { "do": "say", "text": "Find anything", "seconds": 2 },
+    { "do": "type", "text": "launch", "into": "Search tasks" },
+    { "do": "wait", "seconds": 0.6 },
+    { "do": "keys", "keys": ["Ctrl", "A"] },
+    { "do": "keys", "keys": ["Delete"] },
+    { "do": "click", "on": "Board" },
+    { "do": "say", "text": "Drag work forward", "seconds": 2.5 },
+    { "do": "drag", "from": "Write the launch email", "to": { "text": "Done", "x": 0.6, "y": 0.6 } },
+    { "do": "wait_for", "target": "Shipped." },
+    { "do": "zoom", "on": "Write the launch email", "scale": 1.8, "seconds": 2 }
+  ]
+}

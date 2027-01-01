@@ -1,0 +1,10 @@
+{
+  "name": "Character Map",
+  "app": "charmap",
+  "steps": [
+    { "do": "wait", "seconds": 0.5 },
+    { "do": "click", "on": "Select" },
+    { "do": "click", "on": "Advanced view" },
+    { "do": "wait", "seconds": 1 }
+  ]
+}

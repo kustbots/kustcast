@@ -1,0 +1,144 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width">
+<title>Harbor: plan the week</title>
+<style>
+:root{--ink:#1c2430;--mute:#6b7686;--line:#e6eaef;--paper:#fbfcfd;--card:#fff;--sea:#0f6f6a;--sea2:#e2f2f0;--coral:#e8603c;--sun:#e9a820;--sky:#3c7fd6}
+*{box-sizing:border-box;margin:0}
+html{scroll-behavior:smooth}
+body{font:15px/1.5 "Segoe UI Variable Text","Segoe UI",system-ui,sans-serif;color:var(--ink);background:var(--paper);height:100vh;display:grid;grid-template-columns:232px 1fr;overflow:hidden}
+button{font:inherit;color:inherit;border:0;background:none;cursor:pointer}
+:focus-visible{outline:2px solid var(--sea);outline-offset:2px}
+aside{background:#10302f;color:#cfe3e0;padding:22px 14px;display:flex;flex-direction:column;gap:4px}
+.brand{display:flex;gap:10px;align-items:center;font-size:18px;font-weight:650;color:#fff;padding:0 10px 20px}
+.brand svg{width:26px}
+aside button{display:flex;justify-content:space-between;text-align:left;padding:9px 12px;border-radius:8px;transition:background .15s}
+aside button:hover{background:#1b4341}
+aside button[aria-current=page]{background:#245350;color:#fff;font-weight:600}
+aside .n{opacity:.6;font-variant-numeric:tabular-nums}
+.meter{margin-top:auto;background:#1b4341;border-radius:12px;padding:14px}
+.meter b{color:#fff;display:block}
+.bar{height:6px;border-radius:3px;background:#0d2625;margin-top:10px;overflow:hidden}
+.bar i{display:block;height:100%;background:#7fe0c4;width:20%;transition:width .7s cubic-bezier(.2,.8,.2,1)}
+main{display:flex;flex-direction:column;min-width:0;min-height:0}
+header{display:flex;gap:12px;align-items:center;padding:22px 32px 16px}
+h1{font-size:25px;font-weight:650;letter-spacing:-.01em;margin-right:auto}
+input,select{font:inherit;color:inherit;border:1px solid var(--line);background:#fff;border-radius:9px;padding:9px 12px}
+#search{width:210px}
+.primary{background:var(--sea);color:#fff;font-weight:600;padding:10px 16px;border-radius:9px;transition:background .15s,transform .1s}
+.primary:hover{background:#0b5d59}.primary:active{transform:scale(.97)}
+.seg{display:flex;background:#edf1f4;border-radius:9px;padding:3px}
+.seg button{padding:6px 14px;border-radius:7px;color:var(--mute)}
+.seg button[aria-pressed=true]{background:#fff;color:var(--ink);font-weight:600;box-shadow:0 1px 2px #0002}
+#view{flex:1;overflow:auto;padding:6px 32px 40px}
+h2{font-size:14px;color:var(--mute);font-weight:600;margin:20px 0 8px}
+.task{display:flex;align-items:center;gap:14px;background:var(--card);border:1px solid var(--line);border-radius:11px;padding:13px 16px;margin-bottom:8px;transition:border-color .15s,opacity .3s}
+.task:hover{border-color:#bccbd0}
+.task.new{animation:drop .5s cubic-bezier(.2,.9,.3,1.1)}
+@keyframes drop{from{opacity:0;transform:translateY(-14px)}}
+.task .t{flex:1}.task.done .t{text-decoration:line-through;color:var(--mute)}.task.done{opacity:.65}
+.check{width:22px;height:22px;border-radius:50%;border:2px solid #b7c3cb;display:grid;place-items:center;flex:none;transition:.2s}
+.check svg{width:12px;stroke:#fff;stroke-width:3;fill:none;stroke-dasharray:20;stroke-dashoffset:20;transition:stroke-dashoffset .25s .08s}
+.done .check{background:var(--sea);border-color:var(--sea)}.done .check svg{stroke-dashoffset:0}
+.tag{font-size:13px;padding:2px 10px;border-radius:20px;background:#eef1f4;color:#4b5664}
+.tag.High{background:#fde8e1;color:#a83a1b}.tag.Medium{background:#fdf2d6;color:#7d5706}.tag.Low{background:#e3eefb;color:#275a9c}
+.who{width:28px;height:28px;border-radius:50%;display:grid;place-items:center;font-size:12px;font-weight:650;color:#fff}
+.board{display:grid;grid-template-columns:repeat(3,1fr);gap:16px;height:100%;padding-top:12px}
+.col{background:#f0f3f6;border-radius:14px;padding:12px;transition:background .15s}
+.col.over{background:var(--sea2)}
+.col h2{margin:2px 6px 10px}
+.col .task{cursor:grab;touch-action:none;user-select:none;flex-wrap:wrap}
+.col .task.drag{position:fixed;z-index:9;cursor:grabbing;box-shadow:0 14px 30px #10302f33;transform:rotate(2deg);pointer-events:none}
+dialog{border:0;border-radius:16px;padding:26px;width:440px;margin:auto;box-shadow:0 30px 80px #10302f40}
+dialog[open]{animation:pop .25s cubic-bezier(.2,.9,.3,1.2)}
+@keyframes pop{from{opacity:0;transform:translateY(12px) scale(.97)}}
+dialog::backdrop{background:#10302f66}
+dialog h3{font-size:19px;margin-bottom:14px}
+dialog label{display:block;font-weight:600;font-size:14px;margin:14px 0 6px}
+dialog input{width:100%}
+.chips{display:flex;gap:8px}
+.chips button{border:1px solid var(--line);border-radius:20px;padding:6px 16px}
+.chips button[aria-pressed=true]{background:var(--ink);color:#fff;border-color:var(--ink)}
+.row{display:flex;justify-content:flex-end;gap:10px;margin-top:24px}
+.ghost{padding:10px 16px;border-radius:9px;color:var(--mute)}.ghost:hover{background:#eef1f4}
+#toast{position:fixed;left:50%;bottom:28px;translate:-50% 80px;background:var(--ink);color:#fff;border-radius:10px;padding:11px 18px;transition:translate .35s cubic-bezier(.2,.9,.3,1.1)}
+#toast.on{translate:-50% 0}
+</style>
+</head>
+<body>
+<aside>
+  <div class="brand"><svg viewBox="0 0 24 24" fill="none" stroke="#7fe0c4" stroke-width="2" stroke-linecap="round"><path d="M12 3v17M5 13c0 4 3 7 7 7s7-3 7-7M8 8h8"/><circle cx="12" cy="4" r="1.6" fill="#7fe0c4"/></svg>Harbor</div>
+  <nav>
+    <button aria-current="page" data-list="week" style="width:100%"><span>This week</span><span class="n" id="count"></span></button>
+    <button data-list="launch" style="width:100%"><span>Spring launch</span><span class="n">12</span></button>
+    <button data-list="hiring" style="width:100%"><span>Hiring</span><span class="n">3</span></button>
+  </nav>
+  <div class="meter"><b id="pct"></b><span id="left"></span><div class="bar"><i></i></div></div>
+</aside>
+<main>
+  <header>
+    <h1>This week</h1>
+    <input id="search" type="search" placeholder="Search tasks" aria-label="Search tasks">
+    <div class="seg"><button id="list" aria-pressed="true">List</button><button id="board" aria-pressed="false">Board</button></div>
+    <button class="primary" id="new">New task</button>
+  </header>
+  <div id="view"></div>
+</main>
+<dialog id="dlg" aria-labelledby="dt">
+  <form method="dialog">
+    <h3 id="dt">Add a task</h3>
+    <label for="title">What needs doing?</label>
+    <input id="title" autocomplete="off" placeholder="Book the venue">
+    <label>Priority</label>
+    <div class="chips"><button type="button">Low</button><button type="button" aria-pressed="true">Medium</button><button type="button">High</button></div>
+    <div class="row"><button type="button" class="ghost" id="cancel">Cancel</button><button class="primary" id="add">Add task</button></div>
+  </form>
+</dialog>
+<div id="toast" role="status"></div>
+<script>
+const $=s=>document.querySelector(s), people={MO:'#3c7fd6',JL:'#e8603c',AK:'#0f6f6a',RS:'#9a6a00'};
+let n=0, mode='list', fresh=null;
+const T=(title,pri,who,day,col='To do')=>({id:++n,title,pri,who,day,col});
+const tasks=[
+ T('Send the venue deposit','High','MO','Today','In progress'),T('Write the launch email','Medium','JL','Today'),
+ T('Review the signup flow on mobile','High','AK','Today','In progress'),T('Fix the broken link on Pricing','Low','RS','Today','Done'),
+ T('Record the product tour','High','MO','Tomorrow'),T('Agree prices with the printer','Medium','JL','Tomorrow'),
+ T('Invite the beta group','Medium','AK','Tomorrow'),T('Order name badges','Low','RS','Friday'),
+ T('Dry run with the whole team','High','MO','Friday'),T('Publish the changelog','Medium','AK','Friday'),
+ T('Update the help pages','Low','JL','Next week'),T('Collect feedback from speakers','Medium','RS','Next week'),T('Close last month’s books','Low','MO','Next week')];
+const card=t=>`<div class="task ${t.col=='Done'?'done':''} ${t.id==fresh?'new':''}" data-id="${t.id}">
+ ${mode=='list'?`<button class="check" role="checkbox" aria-checked="${t.col=='Done'}" aria-label="Complete ${t.title.replace(/[<"&]/g,'')}"><svg viewBox="0 0 14 14"><path d="M2 7.5 5.5 11 12 3.5"/></svg></button>`:''}
+ <span class="t"></span><span class="tag ${t.pri}">${t.pri}</span><span class="who" style="background:${people[t.who]}">${t.who}</span></div>`;
+function draw(){
+ const q=$('#search').value.toLowerCase(), hit=tasks.filter(t=>t.title.toLowerCase().includes(q));
+ const groups=mode=='list'?[...new Set(tasks.map(t=>t.day))]:['To do','In progress','Done'];
+ const key=mode=='list'?'day':'col';
+ $('#view').innerHTML=(mode=='board'?'<div class="board">':'')+groups.map(g=>{const l=hit.filter(t=>t[key]==g);
+  return mode=='list'?(l.length?`<h2>${g}</h2>`+l.map(card).join(''):''):`<section class="col" data-col="${g}" aria-label="${g}"><h2>${g}</h2>${l.map(card).join('')}</section>`}).join('')+(mode=='board'?'</div>':'');
+ document.querySelectorAll('.task').forEach(e=>e.querySelector('.t').textContent=tasks.find(t=>t.id==e.dataset.id).title);
+ const d=tasks.filter(t=>t.col=='Done').length,p=Math.round(100*d/tasks.length);
+ $('#count').textContent=tasks.length; $('#pct').textContent=p+'% done'; $('#left').textContent=(tasks.length-d)+' tasks to go'; $('.bar i').style.width=p+'%'; fresh=null;
+}
+const toast=m=>{const e=$('#toast');e.textContent=m;e.classList.add('on');clearTimeout(toast.t);toast.t=setTimeout(()=>e.classList.remove('on'),2200)};
+$('#view').onclick=e=>{const c=e.target.closest('.check');if(!c)return;const t=tasks.find(t=>t.id==c.parentNode.dataset.id);
+ t.col=t.col=='Done'?'To do':'Done';c.parentNode.classList.toggle('done');setTimeout(draw,420);toast(t.col=='Done'?'Nice. One less thing.':'Back on the list')};
+$('#search').oninput=draw;
+const show=m=>{mode=m;$('#list').ariaPressed=m=='list';$('#board').ariaPressed=m=='board';draw()};
+$('#list').onclick=()=>show('list');$('#board').onclick=()=>show('board');
+$('#new').onclick=()=>{$('#title').value='';$('#dlg').showModal();$('#title').focus()};
+$('#cancel').onclick=()=>$('#dlg').close();
+document.querySelectorAll('.chips button').forEach(b=>b.onclick=()=>document.querySelectorAll('.chips button').forEach(o=>o.ariaPressed=o==b));
+$('form').onsubmit=()=>{const title=$('#title').value.trim();if(!title)return;const t=T(title,$('.chips [aria-pressed=true]').textContent,'AK','Today');tasks.unshift(t);fresh=t.id;draw();$('#view').scrollTop=0;toast('Task added')};
+document.querySelectorAll('aside nav button').forEach(b=>b.onclick=()=>{document.querySelectorAll('aside nav button').forEach(o=>o.toggleAttribute('aria-current',false));b.setAttribute('aria-current','page');$('h1').textContent=b.firstChild.textContent});
+document.onkeydown=e=>{if(e.key=='n'&&e.ctrlKey){e.preventDefault();$('#new').click()}};
+let drag=null;
+$('#view').onpointerdown=e=>{const c=mode=='board'&&e.target.closest('.task');if(!c)return;const r=c.getBoundingClientRect();drag={c,dx:e.clientX-r.x,dy:e.clientY-r.y,w:r.width}};
+onpointermove=e=>{if(!drag)return;const{c,dx,dy,w}=drag;c.classList.add('drag');c.style.cssText=`width:${w}px;left:${e.clientX-dx}px;top:${e.clientY-dy}px`;
+ const o=document.elementFromPoint(e.clientX,e.clientY)?.closest('.col');document.querySelectorAll('.col').forEach(k=>k.classList.toggle('over',k==o));drag.col=o?.dataset.col};
+onpointerup=()=>{if(!drag)return;if(drag.col){tasks.find(t=>t.id==drag.c.dataset.id).col=drag.col;if(drag.col=='Done')toast('Shipped.')}drag=null;draw()};
+draw();
+</script>
+</body>
+</html>

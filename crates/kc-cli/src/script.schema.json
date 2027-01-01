@@ -1,0 +1,41 @@
+{
+  "type": "object",
+  "description": "A demo script: what to open and what to do in it, in order.",
+  "required": ["steps"],
+  "additionalProperties": false,
+  "properties": {
+    "name": { "type": "string", "description": "Title of the project" },
+    "url": { "type": "string", "description": "Website or local HTML file to open. Use this or `app`. Relative file paths are resolved from the script's folder" },
+    "app": { "type": "string", "description": "Program to start as a private copy: a path, or a name on PATH such as \"charmap\"" },
+    "args": { "type": "array", "items": { "type": "string" }, "description": "Arguments for `app`" },
+    "width": { "type": "integer", "minimum": 200, "maximum": 4096, "description": "Page width in CSS px, or window width. Default 1280. At 1280x720 the video is recorded at 2x" },
+    "height": { "type": "integer", "minimum": 150, "maximum": 4096, "description": "Default 720" },
+    "steps": { "type": "array", "items": { "$ref": "#/$defs/step" } }
+  },
+  "$defs": {
+    "target": {
+      "description": "Where to act. A string means visible text or accessible name. An object can give `text`, `selector` (CSS for websites, automation id for programs), or a point `x`,`y` from 0 to 1. With text or selector, x and y are a point inside that element",
+      "anyOf": [
+        { "type": "string" },
+        { "type": "object", "additionalProperties": false, "properties": { "text": { "type": "string" }, "selector": { "type": "string" }, "x": { "type": "number" }, "y": { "type": "number" } } }
+      ]
+    },
+    "step": {
+      "type": "object",
+      "required": ["do"],
+      "anyOf": [
+        { "required": ["do", "url"], "properties": { "do": { "const": "goto" }, "url": { "type": "string" } }, "description": "Open another address and wait for it" },
+        { "required": ["do", "to"], "properties": { "do": { "const": "move" }, "to": { "$ref": "#/$defs/target" } }, "description": "Move the cursor there" },
+        { "required": ["do", "on"], "properties": { "do": { "const": "click" }, "on": { "$ref": "#/$defs/target" }, "right": { "type": "boolean" }, "double": { "type": "boolean" } } },
+        { "required": ["do", "from", "to"], "properties": { "do": { "const": "drag" }, "from": { "$ref": "#/$defs/target" }, "to": { "$ref": "#/$defs/target" } } },
+        { "required": ["do", "text"], "properties": { "do": { "const": "type" }, "text": { "type": "string" }, "into": { "$ref": "#/$defs/target" }, "cps": { "type": "number", "description": "Characters per second, default 14" } }, "description": "Type text, clicking `into` first if given" },
+        { "required": ["do", "keys"], "properties": { "do": { "const": "keys" }, "keys": { "type": "array", "items": { "type": "string" }, "description": "Pressed together, e.g. [\"Ctrl\",\"S\"] or [\"Enter\"]" } } },
+        { "required": ["do", "dy"], "properties": { "do": { "const": "scroll" }, "dy": { "type": "number", "description": "Wheel notches. Positive is down; 3 is a small scroll" }, "on": { "$ref": "#/$defs/target" } } },
+        { "required": ["do", "seconds"], "properties": { "do": { "const": "wait" }, "seconds": { "type": "number" } } },
+        { "required": ["do", "target"], "properties": { "do": { "const": "wait_for" }, "target": { "$ref": "#/$defs/target" }, "timeout": { "type": "number", "description": "Seconds, default 15" } }, "description": "Wait until it is on screen" },
+        { "required": ["do", "text", "seconds"], "properties": { "do": { "const": "say" }, "text": { "type": "string" }, "seconds": { "type": "number" } }, "description": "Show a caption from now. The next steps run while it shows; another `say` waits for it to end" },
+        { "required": ["do", "on", "scale", "seconds"], "properties": { "do": { "const": "zoom" }, "on": { "$ref": "#/$defs/target" }, "scale": { "type": "number", "minimum": 1, "maximum": 8 }, "seconds": { "type": "number" } }, "description": "Force a zoom from now. Clicks and typing are zoomed automatically, so this is only for showing something without clicking" }
+      ]
+    }
+  }
+}
